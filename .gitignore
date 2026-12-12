@@ -1,0 +1,6 @@
+openwrt/
+ib-cache/
+build-logs-*/
+*.tar.zst
+*.apk
+__pycache__/
