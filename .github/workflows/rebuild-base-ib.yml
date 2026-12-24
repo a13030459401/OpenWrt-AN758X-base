@@ -370,6 +370,16 @@ jobs:
         run: |
           cd /workdir/openwrt
           ./scripts/feeds update -a
+          if [ -f include/rust-package.mk ] && [ ! -f feeds/packages/lang/rust/rust-package.mk ]; then
+            echo "=== 迁移 feeds 中仍引用旧 feeds/packages/lang/rust 的 Makefile 到主树 include/rust-package.mk ==="
+            for mf in $(grep -rl 'feeds/packages/lang/rust/rust-package.mk' feeds/ --include=Makefile 2>/dev/null || true); do
+              echo "  migrating: $mf"
+              sed -i 's|$(TOPDIR)/feeds/packages/lang/rust/rust-package.mk|$(INCLUDE_DIR)/rust-package.mk|g' "$mf"
+              sed -i 's|feeds/packages/lang/rust/rust-package.mk|$(INCLUDE_DIR)/rust-package.mk|g' "$mf"
+              sed -i '/^PKG_BUILD_DEPENDS:=rust\/host$/d; s/[[:space:]]*rust\/host//g' "$mf"
+              sed -i 's|$(RUST_ARCH_DEPENDS)|$(RUST_PKG_DEPENDS)|g' "$mf"
+            done
+          fi
           ./scripts/feeds install -a
 
       - name: Pull Custom & Dual-FTTR Plugins (diy-part1.sh)
@@ -451,12 +461,22 @@ jobs:
               echo "::error::AN7581 底座未启用 openwrt-fttr=y"
               exit 1
             fi
-            for p in kmod-h3c-fmcs h3c-fmcs-firmware kmod-fiberhome-fsl luci-app-fttr; do
+            for p in kmod-h3c-fmcs kmod-fiberhome-fsl luci-app-fttr; do
               if ! grep -qE "^CONFIG_PACKAGE_${p}=(y|m)$" .config; then
                 echo "::error::AN7581 FTTR 相关包未纳入超集: $p"
                 exit 1
               fi
             done
+            if [ -d package/custom/h3c-fmcs-firmware ] && ! grep -qE "^CONFIG_PACKAGE_h3c-fmcs-firmware=(y|m)$" .config; then
+              echo "::error::AN7581 FTTR 相关包未纳入超集: h3c-fmcs-firmware"
+              exit 1
+            fi
+          fi
+          if [ -f include/rust-package.mk ] && [ ! -f feeds/packages/lang/rust/Makefile ]; then
+            if ! grep -qx "CONFIG_USE_RUST_TOOLCHAIN=y" .config; then
+              echo "::error::主树 Rust 工具链未启用 (CONFIG_USE_RUST_TOOLCHAIN=y)"
+              exit 1
+            fi
           fi
           echo "✅ ${SOC} 超集 ImageBuilder 配置校验通过"
 
@@ -464,6 +484,18 @@ jobs:
         if: steps.tc_state.outputs.restored == 'true'
         run: |
           bash "$GITHUB_WORKSPACE/scripts/pwrt-cache.sh" prepare /workdir/openwrt
+
+      - name: Ensure In-Tree Prebuilt Rust Toolchain Installed
+        if: env.ONLY_SYNC_TOOLCHAIN != 'true'
+        run: |
+          cd /workdir/openwrt
+          if grep -qx 'CONFIG_USE_RUST_TOOLCHAIN=y' .config && [ ! -f staging_dir/host/stamp/.rust_files ]; then
+            echo "=== 安装 OpenWrt 内置预编译 Rust 工具链 (tools/rust) ==="
+            rm -f staging_dir/host/bin/cargo staging_dir/host/bin/rustc staging_dir/host/bin/rustdoc \
+                  staging_dir/host/stamp/.rust_installed staging_dir/hostpkg/stamp/.rust_installed 2>/dev/null || true
+            make tools/rust/download -j4
+            make tools/rust/install -j"$(nproc)" || make tools/rust/install -j1 V=s
+          fi
 
       - name: Download & Compile Cross-Toolchain
         if: env.ONLY_SYNC_TOOLCHAIN != 'true' && steps.tc_state.outputs.exact != 'true'

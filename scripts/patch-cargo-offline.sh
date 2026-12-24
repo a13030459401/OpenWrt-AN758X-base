@@ -23,7 +23,7 @@ cd "$OW" || { echo "::error::无法进入 $OW"; exit 1; }
 # 只看构建脚本本身：build_dir / staging_dir 里是解压出来的副本，改了没用
 LIST=$(grep -rlE -- '--frozen|--offline' \
          --include=Makefile --include='*.mk' \
-         package feeds 2>/dev/null \
+         package feeds include/rust-package.mk 2>/dev/null \
        | grep -v -e '/build_dir/' -e '/staging_dir/' || true)
 
 if [ -z "$LIST" ]; then
@@ -55,11 +55,20 @@ echo "共处理 $CHANGED 个文件（--locked 保留，仅去掉禁止联网的�
 # 复核：还有没有漏网的（比如参数被拼在变量里、跨行续行）
 LEFT=$(grep -rlE -- '--frozen|--offline' \
          --include=Makefile --include='*.mk' \
-         package feeds 2>/dev/null \
+         package feeds include/rust-package.mk 2>/dev/null \
        | grep -v -e '/build_dir/' -e '/staging_dir/' || true)
 if [ -n "$LEFT" ]; then
   echo "::warning::仍有文件包含离线参数（可能是跨行拼接，需人工确认）："
   printf '%s\n' "$LEFT" | sed 's/^/  /'
+fi
+
+# 放宽 include/download.mk 的 vendor_generate 本地重打包哈希校验（zstd -T0 --ultra -20 跨核数不完全确定；
+# 上游源码 VENDOR_HASH 与镜像 download.pl 的 HASH 仍严格校验）
+if [ -f include/download.mk ] && grep -q 'gen-cargo-vendor-tarball.sh' include/download.mk; then
+  perl -0777 -i -pe 's/(define vendor_generate.*?)(--hash "\$\(HASH\)")/${1}--hash skip/s' include/download.mk
+  if grep -q -- '--hash skip' include/download.mk; then
+    echo "已放宽: include/download.mk (vendor_generate --hash skip，保留 VENDOR_HASH 严格校验)"
+  fi
 fi
 
 exit 0

@@ -67,6 +67,7 @@ OPTIONAL_COMMON_PKGS = [
     "kmod-crypto-user",
     "kmod-cryptodev",
     "libopenssl-devcrypto",
+    "libstd-rust",
 ]
 
 # Conflicting or FTTR-platform-locked packages must not be promoted to =y globally.
@@ -222,6 +223,18 @@ def build_superset(soc: str, configs_dir: str, openwrt_dir: str) -> List[str]:
         "# CONFIG_IB_STANDALONE is not set",
         "CONFIG_FTTR_PLATFORM_",
         "# CONFIG_FTTR_PLATFORM_",
+        "CONFIG_RUST_TOOLCHAIN",
+        "# CONFIG_RUST_TOOLCHAIN",
+        "CONFIG_USE_RUST_",
+        "# CONFIG_USE_RUST_",
+        "CONFIG_KERNEL_RUST",
+        "# CONFIG_KERNEL_RUST",
+        "CONFIG_BUILD_BINDGEN",
+        "# CONFIG_BUILD_BINDGEN",
+        "CONFIG_BUILD_CBINDGEN",
+        "# CONFIG_BUILD_CBINDGEN",
+        "CONFIG_BUILD_CORROSION",
+        "# CONFIG_BUILD_CORROSION",
     )
 
     out_lines: List[str] = []
@@ -249,6 +262,25 @@ def build_superset(soc: str, configs_dir: str, openwrt_dir: str) -> List[str]:
             f'CONFIG_TARGET_DEVICE_PACKAGES_airoha_{soc}_DEVICE_{anchor}=""',
         ]
     )
+
+    if os.path.isfile(os.path.join(openwrt_dir, "include", "rust-package.mk")) and not os.path.isfile(
+        os.path.join(openwrt_dir, "feeds", "packages", "lang", "rust", "Makefile")
+    ):
+        out_lines.extend(
+            [
+                "",
+                "# === OpenWrt In-Tree Prebuilt Rust Toolchain ===",
+                "CONFIG_DEVEL=y",
+                "CONFIG_RUST_TOOLCHAINOPTS=y",
+                "CONFIG_RUST_TOOLCHAIN_PREBUILT=y",
+                "CONFIG_USE_RUST_PREBUILT=y",
+                "CONFIG_USE_RUST_TOOLCHAIN=y",
+                "# CONFIG_KERNEL_RUST is not set",
+                "# CONFIG_BUILD_BINDGEN is not set",
+                "# CONFIG_BUILD_CBINDGEN is not set",
+                "# CONFIG_BUILD_CORROSION is not set",
+            ]
+        )
 
     if soc == "an7581":
         out_lines.extend(

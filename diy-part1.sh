@@ -137,9 +137,9 @@ if [ "$ADD_FTTR" = "true" ] && { [ "$FTTR_PROFILE" = "h3c_hm2004-du" ] || [ "$FT
 
   # openwrt-fttr 硬 include 了 feeds/packages/lang/rust/rust-package.mk，
   # 这个文件不在的话 dump 直接失败、包静默不进索引。两个平台都要校验。
-  if [ "$ADD_FTTR_TOOLS" = "true" ] && [ ! -f feeds/packages/lang/rust/rust-package.mk ]; then
-    echo "::error::未找到 feeds/packages/lang/rust/rust-package.mk，openwrt-fttr 无法索引"
-    echo "        确认 packages feed 已 update + install；或把 ADD_FTTR_TOOLS 置为 false"
+  if [ "$ADD_FTTR_TOOLS" = "true" ] && [ ! -f include/rust-package.mk ] && [ ! -f feeds/packages/lang/rust/rust-package.mk ]; then
+    echo "::error::未找到 include/rust-package.mk 或 feeds/packages/lang/rust/rust-package.mk，openwrt-fttr 无法索引"
+    echo "        确认源码树包含主树 Rust 支持或 packages feed 已安装 lang/rust；或把 ADD_FTTR_TOOLS 置为 false"
     exit 1
   fi
 
@@ -158,13 +158,13 @@ if [ "$ADD_FTTR" = "true" ] && { [ "$FTTR_PROFILE" = "h3c_hm2004-du" ] || [ "$FT
   FTTR_FEED_PKGS=""
   if [ "$FTTR_PROFILE" = "all_fttr" ]; then
     [ "$ADD_FMCS" = "true" ]       && FTTR_FEED_PKGS="$FTTR_FEED_PKGS h3c-fmcs"
-    [ "$ADD_FMCS_FW" = "true" ]    && FTTR_FEED_PKGS="$FTTR_FEED_PKGS h3c-fmcs-firmware"
+    [ "$ADD_FMCS_FW" = "true" ] && [ -f "$FTTR_FEED_TMP/h3c-fmcs-firmware/Makefile" ] && FTTR_FEED_PKGS="$FTTR_FEED_PKGS h3c-fmcs-firmware"
     [ "$ADD_FSL" = "true" ]        && FTTR_FEED_PKGS="$FTTR_FEED_PKGS fiberhome-fsl"
     [ "$ADD_FTTR_TOOLS" = "true" ] && FTTR_FEED_PKGS="$FTTR_FEED_PKGS $FTTR_TOOLS_SRC"
   elif [ "$FTTR_PROFILE" = "h3c_hm2004-du" ]; then
     [ "$ADD_FMCS" = "true" ]       && FTTR_FEED_PKGS="$FTTR_FEED_PKGS h3c-fmcs"
     [ "$ADD_FTTR_TOOLS" = "true" ] && FTTR_FEED_PKGS="$FTTR_FEED_PKGS $FTTR_TOOLS_SRC"
-    [ "$ADD_FMCS_FW" = "true" ]    && FTTR_FEED_PKGS="$FTTR_FEED_PKGS h3c-fmcs-firmware"
+    [ "$ADD_FMCS_FW" = "true" ] && [ -f "$FTTR_FEED_TMP/h3c-fmcs-firmware/Makefile" ] && FTTR_FEED_PKGS="$FTTR_FEED_PKGS h3c-fmcs-firmware"
   else
     # AN4475：下行 PON 由 SoC 内置 + fiberhome-fsl 驱动承担，不需要 H3C FPGA 比特流。
     [ "$ADD_FSL" = "true" ]        && FTTR_FEED_PKGS="$FTTR_FEED_PKGS fiberhome-fsl"
@@ -646,7 +646,7 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
         if [ "$ADD_FMCS" = "true" ]; then
           REQUIRED="$REQUIRED kmod-h3c-fmcs"
         fi
-        if [ "$ADD_FMCS_FW" = "true" ]; then
+        if [ "$ADD_FMCS_FW" = "true" ] && [ -d "$PKG_DIR/h3c-fmcs-firmware" ]; then
           REQUIRED="$REQUIRED h3c-fmcs-firmware"
         fi
         if [ "$ADD_FSL" = "true" ]; then
@@ -657,7 +657,7 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
         if [ "$ADD_FMCS" = "true" ]; then
           REQUIRED="$REQUIRED kmod-h3c-fmcs"
         fi
-        if [ "$ADD_FMCS_FW" = "true" ]; then
+        if [ "$ADD_FMCS_FW" = "true" ] && [ -d "$PKG_DIR/h3c-fmcs-firmware" ]; then
           REQUIRED="$REQUIRED h3c-fmcs-firmware"
         fi
         ;;
