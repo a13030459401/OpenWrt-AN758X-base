@@ -494,7 +494,7 @@ jobs:
             rm -f staging_dir/host/bin/cargo staging_dir/host/bin/rustc staging_dir/host/bin/rustdoc \
                   staging_dir/host/stamp/.rust_installed staging_dir/hostpkg/stamp/.rust_installed 2>/dev/null || true
             make tools/rust/download -j4
-            make tools/rust/install -j"$(nproc)" || make tools/rust/install -j1 V=s
+            make tools/rust/compile -j"$(nproc)" || make tools/rust/compile -j1 V=s
           fi
 
       - name: Download & Compile Cross-Toolchain
