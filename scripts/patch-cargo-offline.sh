@@ -20,11 +20,10 @@ set -u
 OW="${1:-$PWD}"
 cd "$OW" || { echo "::error::无法进入 $OW"; exit 1; }
 
-# 只看构建脚本本身：build_dir / staging_dir 里是解压出来的副本，改了没用
-LIST=$(grep -rlE -- '--frozen|--offline' \
-         --include=Makefile --include='*.mk' \
+# 只看构建脚本本身：build_dir / staging_dir 里是解压出来的副本，root/ 是包内运行时文件，改了会破坏脚本
+LIST=$(grep -rlE --include='Makefile' --include='*.mk' -- '--frozen|--offline' \
          package feeds include/rust-package.mk 2>/dev/null \
-       | grep -v -e '/build_dir/' -e '/staging_dir/' || true)
+       | grep -v -e '/build_dir/' -e '/staging_dir/' -e '/root/' || true)
 
 if [ -z "$LIST" ]; then
   echo "树里没有 Makefile 使用 --frozen / --offline，跳过"
@@ -53,10 +52,9 @@ done <<< "$LIST"
 echo "共处理 $CHANGED 个文件（--locked 保留，仅去掉禁止联网的部分）"
 
 # 复核：还有没有漏网的（比如参数被拼在变量里、跨行续行）
-LEFT=$(grep -rlE -- '--frozen|--offline' \
-         --include=Makefile --include='*.mk' \
+LEFT=$(grep -rlE --include='Makefile' --include='*.mk' -- '--frozen|--offline' \
          package feeds include/rust-package.mk 2>/dev/null \
-       | grep -v -e '/build_dir/' -e '/staging_dir/' || true)
+       | grep -v -e '/build_dir/' -e '/staging_dir/' -e '/root/' || true)
 if [ -n "$LEFT" ]; then
   echo "::warning::仍有文件包含离线参数（可能是跨行拼接，需人工确认）："
   printf '%s\n' "$LEFT" | sed 's/^/  /'

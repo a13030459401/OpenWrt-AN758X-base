@@ -448,6 +448,10 @@ jobs:
                    luci-app-passwall2 luci-app-openclash npc luci-app-npc; do
             if ! grep -qE "^CONFIG_PACKAGE_${p}=(y|m)$" .config; then
               echo "::error::关键 PON/定制插件在 defconfig 后未启用: $p"
+              echo "=== defconfig 相关状态 ==="
+              grep -E 'luci-app-store|luci-lib-taskd|luci-lib-xterm|taskd|script-utils|coreutils-stty|libuci-lua|curl|tar|mount-utils|luci-theme-vantage|usb-printer|p910nd' .config || true
+              echo "=== .packageinfo ($p) ==="
+              awk -v p="$p" '$0 == "Package: " p {f=1} f {print; if (/^$/) f=0}' tmp/.packageinfo || true
               exit 1
             fi
           done
