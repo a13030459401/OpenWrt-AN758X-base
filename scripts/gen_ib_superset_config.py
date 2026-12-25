@@ -18,16 +18,8 @@ ANCHOR_DEVICE = {
 OPTIONAL_COMMON_PKGS = [
     "curl",
     "nano",
-    "ttyd",
-    "luci-app-ttyd",
     "luci-app-upnp",
     "kmod-regulator-userspace-consumer",
-    "luci-theme-vantage",
-    "luci-i18n-vantage-theme-zh-cn",
-    "luci-app-store",
-    "luci-lib-taskd",
-    "luci-lib-xterm",
-    "taskd",
     "tar",
     "xz-utils",
     "xz",
@@ -35,23 +27,8 @@ OPTIONAL_COMMON_PKGS = [
     "script-utils",
     "printer-support",
     "kmod-usb-printer",
-    "p910nd",
-    "luci-app-usb-printer",
-    "luci-i18n-usb-printer-zh-cn",
-    "luci-app-passwall",
-    "luci-app-passwall2",
-    "luci-app-openclash",
-    "npc",
-    "luci-app-npc",
     "luci-compat",
     "luci-lua-runtime",
-    "chinadns-ng",
-    "v2ray-geoip",
-    "v2ray-geosite",
-    "geoview",
-    "tcping",
-    "xray-core",
-    "sing-box",
     "kmod-crypto-ecdh",
     "kmod-crypto-gcm",
     "kmod-crypto-ccm",
@@ -74,6 +51,39 @@ OPTIONAL_COMMON_PKGS = [
 ]
 
 # Conflicting or FTTR-platform-locked packages must not be promoted to =y globally.
+# Detached into a13030459401/OpenWrt-AN758X-pkgs (built separately as APK & IPK).
+DETACHED_PKGS = {
+    "luci-theme-vantage",
+    "luci-i18n-vantage-theme-zh-cn",
+    "luci-app-store",
+    "luci-lib-taskd",
+    "luci-lib-xterm",
+    "taskd",
+    "p910nd",
+    "luci-app-usb-printer",
+    "luci-i18n-usb-printer-zh-cn",
+    "ttyd",
+    "luci-app-ttyd",
+    "luci-i18n-ttyd-zh-cn",
+    "luci-app-passwall",
+    "luci-i18n-passwall-zh-cn",
+    "luci-app-passwall2",
+    "luci-i18n-passwall2-zh-cn",
+    "luci-app-openclash",
+    "npc",
+    "luci-app-npc",
+    "luci-i18n-npc-zh-cn",
+    "chinadns-ng",
+    "v2ray-geoip",
+    "v2ray-geosite",
+    "geoview",
+    "tcping",
+    "xray-core",
+    "sing-box",
+    "dns2socks",
+    "microsocks",
+}
+
 FORCE_MODULE_ONLY = {
     "kmod-h3c-fmcs",
     "h3c-fmcs-firmware",
@@ -188,7 +198,7 @@ def build_superset(soc: str, configs_dir: str, openwrt_dir: str) -> List[str]:
         | target_pkgs
         | set(OPTIONAL_COMMON_PKGS)
         | ({"kmod-h3c-fmcs", "h3c-fmcs-firmware", "kmod-fiberhome-fsl", "openwrt-fttr", "luci-app-fttr"} if soc == "an7581" else set())
-    )
+    ) - DETACHED_PKGS
 
     if valid_pkgs:
         all_candidates &= valid_pkgs
@@ -202,10 +212,10 @@ def build_superset(soc: str, configs_dir: str, openwrt_dir: str) -> List[str]:
     i18n_candidates = {f"luci-i18n-{b}-zh-cn" for b in luci_bases}
     if valid_pkgs:
         i18n_candidates &= valid_pkgs
-    all_candidates |= i18n_candidates
+    all_candidates |= (i18n_candidates - DETACHED_PKGS)
 
     # Determine keys explicitly managed in appended section so old base lines do not collide.
-    managed_pkg_keys: Set[str] = set(boot_pkgs_y) | FORCE_MODULE_ONLY
+    managed_pkg_keys: Set[str] = set(boot_pkgs_y) | FORCE_MODULE_ONLY | DETACHED_PKGS
     extra_modules = sorted((all_candidates - base_yes) | (all_candidates & FORCE_MODULE_ONLY))
     managed_pkg_keys.update(extra_modules)
     if soc == "an7581":

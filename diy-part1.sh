@@ -20,21 +20,18 @@ mkdir -p "$PKG_DIR"
 # 温度不走插件：autocore 的 /sbin/tempinfo 提供（见 files/sbin/tempinfo）
 # ---------------------------------------------------------
 : "${ADD_AIROHA_NPU:=false}"    # luci-app-airoha-npu：Airoha SoC 状态页（NPU/CPU/Frame Engine/PPE）
-: "${ADD_VANTAGE:=true}"        # luci-theme-vantage：Vantage 主题（默认主题）
-: "${ADD_ISTORE:=true}"         # luci-app-store：iStore 应用商店（含 taskd / luci-lib-taskd / luci-lib-xterm）
+: "${ADD_VANTAGE:=false}"       # luci-theme-vantage：已拆至 OpenWrt-AN758X-pkgs
+: "${ADD_ISTORE:=false}"        # luci-app-store：已拆至 OpenWrt-AN758X-pkgs
 : "${ADD_FLUENT:=false}"        # luci-theme-fluent：已精简
 : "${ADD_FLUENT_LITE:=false}"   # luci-theme-fluent-lite：已精简
 : "${ADD_FLUENT_DASH:=false}"   # luci-mod-fluentdashboard：已精简
-: "${ADD_PASSWALL:=true}"       # luci-app-passwall（只用 feeds 的依赖包）
-: "${ADD_PASSWALL2:=true}"      # luci-app-passwall2（默认开启，只用 feeds 的依赖包）
-: "${ADD_OPENCLASH:=true}"      # luci-app-openclash
-: "${ADD_NPC:=true}"            # luci-app-npc + npc（feeds net/nps）
+: "${ADD_PASSWALL:=false}"      # luci-app-passwall：已拆至 OpenWrt-AN758X-pkgs
+: "${ADD_PASSWALL2:=false}"     # luci-app-passwall2：已拆至 OpenWrt-AN758X-pkgs
+: "${ADD_OPENCLASH:=false}"     # luci-app-openclash：已拆至 OpenWrt-AN758X-pkgs
+: "${ADD_NPC:=false}"           # luci-app-npc + npc：已拆至 OpenWrt-AN758X-pkgs
 : "${ADD_MOSDNS:=false}"        # luci-app-mosdns：已精简
-: "${ADD_LUCKY:=false}"         # luci-app-lucky：已精简
 : "${ADD_TAILSCALE:=false}"     # luci-app-tailscale（已关闭，按需启用）
-: "${ADD_OPENLIST:=false}"      # luci-app-openlist2：已精简
 : "${ADD_SMARTDNS:=false}"      # luci-app-smartdns：已精简
-: "${ADD_EASYTIER:=false}"      # luci-app-easytier：已精简
 : "${ADD_POWEROFF:=false}"      # luci-app-poweroffdevice：已精简
 : "${ADD_OWQ_WOL:=false}"       # luci-app-owq-wol：已精简
 : "${ADD_WATCHDOG:=false}"      # luci-app-watchdog：已精简
@@ -418,10 +415,6 @@ if [ "$ADD_MOSDNS" = "true" ]; then
   fi
   rm -rf "$MD_TMP"
 fi
-# --- lucky ---
-if [ "$ADD_LUCKY" = "true" ]; then
-  clone https://github.com/sirpdboy/luci-app-lucky "$PKG_DIR/luci-app-lucky" main
-fi
 # --- tailscale ---
 if [ "$ADD_TAILSCALE" = "true" ]; then
   rm -rf feeds/luci/applications/luci-app-tailscale package/feeds/luci/luci-app-tailscale "$PKG_DIR/luci-app-tailscale"
@@ -432,11 +425,6 @@ if [ "$ADD_TAILSCALE" = "true" ]; then
     echo "✅ 已移除 feeds tailscale 的 init.d 与 config（交由 luci-app-tailscale 管理）"
   fi
 fi
-# --- openlist2 ---
-if [ "$ADD_OPENLIST" = "true" ]; then
-  clone https://github.com/sbwml/luci-app-openlist2 "$PKG_DIR/luci-app-openlist2" main
-fi
-
 # --- smartdns ---
 # ⚠ 不拉 pymumu/smartdns 本体：与 feeds/packages/net/smartdns 同名。
 if [ "$ADD_SMARTDNS" = "true" ]; then
@@ -464,13 +452,6 @@ if [ "$ADD_FLUENT" = "true" ] || [ "$ADD_FLUENT_LITE" = "true" ] || [ "$ADD_FLUE
   rm -rf "$FLUENT_TMP"
 fi
 
-if [ "$ADD_EASYTIER" = "true" ]; then
-  clone https://github.com/EasyTier/luci-app-easytier "$PKG_DIR/luci-app-easytier" main
-  if [ -f "$PKG_DIR/luci-app-easytier/luci-app-easytier/Makefile" ]; then
-    sed -i 's|chmod +x /etc/init.d/easytier|chmod +x "$${IPKG_INSTROOT}/etc/init.d/easytier" 2>/dev/null \|\| true|' \
-      "$PKG_DIR/luci-app-easytier/luci-app-easytier/Makefile"
-  fi
-fi
 if [ "$ADD_POWEROFF" = "true" ]; then
   clone https://github.com/sirpdboy/luci-app-poweroffdevice "$PKG_DIR/luci-app-poweroffdevice" master
 fi
@@ -560,7 +541,7 @@ fi
 # 内层 dump 失败会中断整个 custom feed 的索引，导致所有包符号都不存在。
 # ---------------------------------------------------------
 echo "--- 检查重复嵌套目录 ---"
-# ⚠ 判据必须含「根目录也有 Makefile」：lucky / openlist2 / easytier / taskplan /
+# ⚠ 判据必须含「根目录也有 Makefile」：taskplan /
 #   poweroffdevice 的根目录没有 Makefile，同名子目录才是唯一那份包，只看
 #   「有同名子目录」会把真包删掉。
 for d in "$PKG_DIR"/*; do
@@ -615,7 +596,7 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
     [ -d "$d" ] || continue
     n=$(basename "$d")
 
-    # 无根 Makefile = monorepo 容器（lucky / openlist2 / easytier / taskplan /
+    # 无根 Makefile = monorepo 容器（taskplan /
     # poweroffdevice / watchdog），真正的包在同名子目录里，逐个查
     if [ ! -f "$d/Makefile" ]; then
       found=0
@@ -678,11 +659,8 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
   [ "$ADD_PASSWALL2" = "true" ] && REQUIRED="$REQUIRED luci-app-passwall2"
   [ "$ADD_NPC"       = "true" ] && REQUIRED="$REQUIRED luci-app-npc npc"
   [ "$ADD_MOSDNS"    = "true" ] && REQUIRED="$REQUIRED luci-app-mosdns"
-  [ "$ADD_LUCKY"     = "true" ] && REQUIRED="$REQUIRED luci-app-lucky"
   [ "$ADD_TAILSCALE" = "true" ] && REQUIRED="$REQUIRED luci-app-tailscale"
-  [ "$ADD_OPENLIST"  = "true" ] && REQUIRED="$REQUIRED luci-app-openlist2"
   [ "$ADD_SMARTDNS"  = "true" ] && REQUIRED="$REQUIRED luci-app-smartdns"
-  [ "$ADD_EASYTIER"  = "true" ] && REQUIRED="$REQUIRED luci-app-easytier"
   [ "$ADD_POWEROFF"  = "true" ] && REQUIRED="$REQUIRED luci-app-poweroffdevice"
   [ "$ADD_OWQ_WOL"   = "true" ] && REQUIRED="$REQUIRED luci-app-owq-wol"
   [ "$ADD_WATCHDOG"  = "true" ] && REQUIRED="$REQUIRED luci-app-watchdog"

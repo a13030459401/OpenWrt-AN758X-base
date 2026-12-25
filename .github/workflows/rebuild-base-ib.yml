@@ -136,17 +136,12 @@ jobs:
           SHA_LUCI_APP="$(fetch_sha https://github.com/qwe-qaq/luci-app.git main)"
           SHA_FTTR="$(fetch_sha https://github.com/LazuliKao/openwrt-fttr.git main)"
           SHA_LUCI_FTTR="$(fetch_sha https://github.com/LazuliKao/luci-app-fttr.git package)"
-          SHA_PW="$(fetch_sha https://github.com/Openwrt-Passwall/openwrt-passwall.git main)"
-          SHA_PW2="$(fetch_sha https://github.com/Openwrt-Passwall/openwrt-passwall2.git main)"
-          SHA_OC="$(fetch_sha https://github.com/vernesong/OpenClash.git master)"
-          SHA_VANTAGE="$(fetch_sha https://github.com/anothaDev/luci-theme-vantage.git main)"
-          SHA_ISTORE="$(fetch_sha https://github.com/linkease/istore.git main)"
           SHA_NPU="$(fetch_sha https://github.com/luanmuc/luci-app-airoha-npu.git main)"
 
-          FP_RAW="$(printf 'ponwrt=%s\nluci-app=%s\nfttr=%s\nluci-fttr=%s\npasswall=%s\npasswall2=%s\nopenclash=%s\nvantage=%s\nistore=%s\nairoha-npu=%s\n' \
-            "$SHA_PONWRT" "$SHA_LUCI_APP" "$SHA_FTTR" "$SHA_LUCI_FTTR" "$SHA_PW" "$SHA_PW2" "$SHA_OC" "$SHA_VANTAGE" "$SHA_ISTORE" "$SHA_NPU")"
+          FP_RAW="$(printf 'ponwrt=%s\nluci-app=%s\nfttr=%s\nluci-fttr=%s\nairoha-npu=%s\n' \
+            "$SHA_PONWRT" "$SHA_LUCI_APP" "$SHA_FTTR" "$SHA_LUCI_FTTR" "$SHA_NPU")"
           UPSTREAM_FP="$(printf '%s\n' "$FP_RAW" | sha256sum | cut -c1-16)"
-          UPSTREAM_SUMMARY="ponwrt=${SHA_PONWRT:0:8} luci-app=${SHA_LUCI_APP:0:8} fttr=${SHA_FTTR:0:8} luci-fttr=${SHA_LUCI_FTTR:0:8} pw=${SHA_PW:0:8} pw2=${SHA_PW2:0:8} oc=${SHA_OC:0:8} vantage=${SHA_VANTAGE:0:8} istore=${SHA_ISTORE:0:8} npu=${SHA_NPU:0:8}"
+          UPSTREAM_SUMMARY="ponwrt=${SHA_PONWRT:0:8} luci-app=${SHA_LUCI_APP:0:8} fttr=${SHA_FTTR:0:8} luci-fttr=${SHA_LUCI_FTTR:0:8} npu=${SHA_NPU:0:8}"
 
           echo "当前上游源码快照: ${UPSTREAM_SUMMARY}"
           echo "当前上游指纹: ${UPSTREAM_FP}"
@@ -445,8 +440,7 @@ jobs:
           for p in kmod-airoha-xpon kmod-airoha-pon-frontend airoha-pond airoha-ponctl \
                    kmod-regulator-userspace-consumer \
                    luci-app-pon luci-app-airoha-npu luci-app-pon-status luci-app-natmode luci-app-igmpproxy \
-                   luci-theme-vantage luci-app-store tar xz-utils printer-support kmod-usb-printer p910nd luci-app-usb-printer \
-                   luci-app-passwall luci-app-passwall2 luci-app-openclash npc luci-app-npc; do
+                   tar xz-utils printer-support kmod-usb-printer luci-compat luci-lua-runtime; do
             if ! grep -qE "^CONFIG_PACKAGE_${p}=(y|m)$" .config; then
               echo "::error::关键 PON/定制插件在 defconfig 后未启用: $p"
               echo "=== .config tar/store/printer ==="
@@ -464,9 +458,6 @@ jobs:
               exit 1
             fi
           done
-
-          echo "=== passwall/passwall2 resolved options ==="
-          grep -E '^#? ?CONFIG_PACKAGE_(luci-app-passwall2?_(INCLUDE_|Iptables_|Nftables_|Basic_Core_)|(haproxy|smartdns|hysteria|naiveproxy|shadowsocks-rust|shadowsocksr-libev|shadow-tls|simple-obfs|v2ray-plugin|xray-plugin))' .config || true
 
           if [ -d package/custom/open-app-filter ] && [ -e package/feeds/packages/open-app-filter ]; then
             echo "::error::feeds/packages/open-app-filter 未清理，会产生冲突的 kmod-oaf (+kmod-ipt-conntrack)"
