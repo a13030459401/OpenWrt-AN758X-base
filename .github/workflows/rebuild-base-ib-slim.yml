@@ -1,0 +1,802 @@
+name: Rebuild Slim Base ImageBuilder (AN7581 & AN7583)
+
+on:
+  workflow_dispatch:
+    inputs:
+      soc:
+        description: '构建底座 SoC（both = AN7581 + AN7583 并行）'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - an7581
+          - an7583
+      source:
+        description: 'PonWrt 源码仓库'
+        required: true
+        default: 'fork'
+        type: choice
+        options:
+          - fork
+          - pbs05/ponwrt
+      branch:
+        description: 'PonWrt 源码分支'
+        required: true
+        default: 'master'
+      nocache:
+        description: '忽略工具链缓存强制重编'
+        required: true
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+      prebuilt_host:
+        description: '使用 runner 预编译 Go / Rust / LLVM（强烈建议 true）'
+        required: true
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+      only_sync_toolchain:
+        description: '仅同步交叉工具链到永久 Release (toolchain-cache)'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+      opt_arm64ce:
+        description: 'ARM64 汇编加密内核优化（0=默认，1=开启）'
+        required: false
+        default: '0'
+        type: choice
+        options:
+          - '0'
+          - '1'
+      run_fast_pack:
+        description: 'Base-IB-Slim 完成后自动触发 fast-pack.yml 全量打包所有机型'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+
+env:
+  TZ: Asia/Shanghai
+  BUILD_ROOT: /workdir
+  CACHE_ROOT: /workdir/openwrt
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+concurrency:
+  group: an758x-base-slim-rebuild
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      socs: ${{ steps.matrix.outputs.socs }}
+      should_build: ${{ steps.upstream.outputs.should_build }}
+      stamp_fingerprint: ${{ steps.upstream.outputs.stamp_fingerprint }}
+      upstream_fp: ${{ steps.upstream.outputs.upstream_fp }}
+      upstream_summary: ${{ steps.upstream.outputs.upstream_summary }}
+    steps:
+      - name: Resolve SoC Matrix
+        id: matrix
+        run: |
+          SOC_INPUT="${{ inputs.soc || 'both' }}"
+          case "$SOC_INPUT" in
+            both)   echo 'socs=["an7581","an7583"]' >> "$GITHUB_OUTPUT" ;;
+            an7581) echo 'socs=["an7581"]' >> "$GITHUB_OUTPUT" ;;
+            an7583) echo 'socs=["an7583"]' >> "$GITHUB_OUTPUT" ;;
+            *)      echo "::error::不支持的 soc 输入: $SOC_INPUT"; exit 1 ;;
+          esac
+
+      - name: Check Upstream Source Updates
+        id: upstream
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          SOC_INPUT: ${{ inputs.soc || 'both' }}
+          SOURCE_INPUT: ${{ inputs.source || 'fork' }}
+          REPO_BRANCH: ${{ inputs.branch || 'master' }}
+          ONLY_SYNC: ${{ inputs.only_sync_toolchain || 'false' }}
+        run: |
+          set -euo pipefail
+          fetch_sha() {
+            local url="$1" ref="$2" sha=""
+            for attempt in 1 2 3; do
+              sha="$(git ls-remote "$url" "refs/heads/${ref}" 2>/dev/null | awk 'NR==1{print $1}')"
+              if [ -n "$sha" ]; then
+                printf '%s' "$sha"
+                return 0
+              fi
+              sleep $((attempt * 3))
+            done
+            echo "::error::获取上游分支失败: ${url} (${ref})" >&2
+            return 1
+          }
+
+          if [ "$SOURCE_INPUT" = "fork" ]; then
+            PONWRT_URL="https://github.com/qwe-qaq/ponwrt.git"
+          else
+            PONWRT_URL="https://github.com/pbs05/ponwrt.git"
+          fi
+
+          SHA_PONWRT="$(fetch_sha "$PONWRT_URL" "$REPO_BRANCH")"
+          SHA_LUCI_APP="$(fetch_sha https://github.com/qwe-qaq/luci-app.git main)"
+          SHA_FTTR="$(fetch_sha https://github.com/LazuliKao/openwrt-fttr.git main)"
+          SHA_LUCI_FTTR="$(fetch_sha https://github.com/LazuliKao/luci-app-fttr.git package)"
+          SHA_NPU="$(fetch_sha https://github.com/luanmuc/luci-app-airoha-npu.git main)"
+
+          FP_RAW="$(printf 'ponwrt=%s\nluci-app=%s\nfttr=%s\nluci-fttr=%s\nairoha-npu=%s\n' \
+            "$SHA_PONWRT" "$SHA_LUCI_APP" "$SHA_FTTR" "$SHA_LUCI_FTTR" "$SHA_NPU")"
+          UPSTREAM_FP="$(printf '%s\n' "$FP_RAW" | sha256sum | cut -c1-16)"
+          UPSTREAM_SUMMARY="ponwrt=${SHA_PONWRT:0:8} luci-app=${SHA_LUCI_APP:0:8} fttr=${SHA_FTTR:0:8} luci-fttr=${SHA_LUCI_FTTR:0:8} npu=${SHA_NPU:0:8}"
+
+          echo "当前上游源码快照: ${UPSTREAM_SUMMARY}"
+          echo "当前上游指纹: ${UPSTREAM_FP}"
+
+          PUBLISHED_BODY="$(gh release view base-ib-slim --repo "$GITHUB_REPOSITORY" --json body -q .body 2>/dev/null || true)"
+          PUBLISHED_FP="$(printf '%s\n' "$PUBLISHED_BODY" | sed -n 's/.*\[upstream-fingerprint: \([0-9a-f]\{16\}\)\].*/\1/p' | head -n 1)"
+          ASSETS="$(gh release view base-ib-slim --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null || true)"
+          HAS_BOTH="false"
+          if printf '%s\n' "$ASSETS" | grep -Fxq 'ib-airoha-an7581.tar.zst' && \
+             printf '%s\n' "$ASSETS" | grep -Fxq 'ib-airoha-an7583.tar.zst'; then
+            HAS_BOTH="true"
+          fi
+
+          echo "已发布 base-ib 上游指纹: ${PUBLISHED_FP:-<none>} (双底座资产完整=${HAS_BOTH})"
+
+          SHOULD_BUILD="true"
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            if [ -n "$PUBLISHED_FP" ] && [ "$PUBLISHED_FP" = "$UPSTREAM_FP" ] && [ "$HAS_BOTH" = "true" ]; then
+              echo "定时检查：上游源码无更新且双底座完整，跳过本次底座编译。"
+              SHOULD_BUILD="false"
+            else
+              echo "定时检查：检测到上游源码更新（或首次建立指纹/资产缺失），将自动同步并重新编译底座。"
+            fi
+          else
+            echo "手动触发 (${EVENT_NAME})：执行底座构建。"
+          fi
+
+          STAMP_FP="false"
+          if [ "$SOC_INPUT" = "both" ] && [ "$SOURCE_INPUT" = "fork" ] && [ "$REPO_BRANCH" = "master" ] && [ "$ONLY_SYNC" != "true" ]; then
+            STAMP_FP="true"
+          fi
+
+          echo "should_build=${SHOULD_BUILD}" >> "$GITHUB_OUTPUT"
+          echo "stamp_fingerprint=${STAMP_FP}" >> "$GITHUB_OUTPUT"
+          echo "upstream_fp=${UPSTREAM_FP}" >> "$GITHUB_OUTPUT"
+          echo "upstream_summary=${UPSTREAM_SUMMARY}" >> "$GITHUB_OUTPUT"
+
+  rebuild-base-ib:
+    name: Base ImageBuilder (${{ matrix.soc }})
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        soc: ${{ fromJson(needs.prepare.outputs.socs) }}
+
+    env:
+      SOC: ${{ matrix.soc }}
+      SOURCE: ${{ inputs.source || 'fork' }}
+      REPO_URL: ${{ (inputs.source || 'fork') == 'fork' && 'https://github.com/qwe-qaq/ponwrt' || 'https://github.com/pbs05/ponwrt' }}
+      REPO_BRANCH: ${{ inputs.branch || 'master' }}
+      PREBUILT_HOST: ${{ inputs.prebuilt_host || 'true' }}
+      HOST_MODE: ${{ (inputs.prebuilt_host || 'true') == 'false' && 'source' || 'prebuilt' }}
+      NOCACHE: ${{ inputs.nocache || 'false' }}
+      ONLY_SYNC_TOOLCHAIN: ${{ inputs.only_sync_toolchain || 'false' }}
+      OPT_CRYPTO_ARM64CE: ${{ inputs.opt_arm64ce || '0' }}
+      USE_CCACHE: 'false'
+
+    steps:
+      - name: Checkout Private Repo
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Go for External Bootstrap
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+
+      - name: Free Disk Space & Init Build Environment
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/lib/jvm \
+            /usr/local/share/powershell /usr/share/swift 2>/dev/null || true
+          sudo docker image prune --all --force 2>/dev/null || true
+          sudo -E apt-get -yqq purge firefox snapd 2>/dev/null || true
+
+          sudo swapoff -a 2>/dev/null || true
+          sudo rm -f /swapfile
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile && sudo swapon /swapfile
+
+          sudo -E apt-get -yqq update
+          sudo -E apt-get -yqq install build-essential clang llvm dwarves \
+            libssl-dev libelf-dev bc flex bison python3 python3-setuptools \
+            python3-pyelftools xz-utils tar unzip zip zstd dos2unix ccache gettext \
+            rsync file wget curl git subversion gawk libncurses-dev zlib1g-dev \
+            device-tree-compiler aria2 jq mold fakeroot upx-ucl
+
+          if ! command -v rustup >/dev/null 2>&1 && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
+          fi
+          [ -d "$HOME/.cargo/bin" ] && echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+          sudo -E apt-get -yqq autoremove --purge
+          sudo -E apt-get -yqq clean
+          sudo -E timedatectl set-timezone "$TZ"
+
+          sudo mkdir -p /workdir
+          sudo chown "$USER":"$USER" /workdir
+          df -hT
+
+      - name: Clone Upstream PonWrt
+        run: |
+          git clone "$REPO_URL" -b "$REPO_BRANCH" --single-branch --depth=1 /workdir/openwrt
+          cd /workdir/openwrt
+          mkdir -p .ccache
+          echo "SOURCE_SLUG=$(printf '%s' "$SOURCE" | tr -c 'A-Za-z0-9._-' '-')" >> "$GITHUB_ENV"
+          echo "WEEK=$(date +%Y%W)" >> "$GITHUB_ENV"
+          echo "commit=$(git rev-parse --short HEAD)"
+
+      - name: Compute Toolchain Key
+        id: tc_key
+        run: |
+          TC_HASH="$(printf '%s:%s\n' "$(git -C /workdir/openwrt rev-parse HEAD:tools)" "$(git -C /workdir/openwrt rev-parse HEAD:toolchain)" | sha256sum | cut -c1-12)"
+          TC_ASSET="toolchain-airoha-${SOC}-${HOST_MODE}-${TC_HASH}.tar.zst"
+          echo "tc_hash=${TC_HASH}" >> "$GITHUB_OUTPUT"
+          echo "tc_asset=${TC_ASSET}" >> "$GITHUB_OUTPUT"
+          echo "Toolchain asset key: ${TC_ASSET}"
+
+      - name: Restore Toolchain Cache (actions/cache)
+        id: cache_tc
+        if: env.NOCACHE != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          key: an758x-tc-${{ env.SOC }}-${{ env.HOST_MODE }}-${{ steps.tc_key.outputs.tc_hash }}
+          restore-keys: |
+            an758x-tc-${{ env.SOC }}-${{ env.HOST_MODE }}-
+          path: |
+            /workdir/openwrt/staging_dir/host*
+            /workdir/openwrt/staging_dir/tool*
+
+      - name: Restore Toolchain from Permanent Release (toolchain-cache)
+        id: rel_tc
+        if: env.NOCACHE != 'true' && steps.cache_tc.outputs.cache-hit != 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYNC_TOKEN: ${{ secrets.PRIVATE_SYNC_TOKEN }}
+          SYNC_REPO: ${{ secrets.PRIVATE_SYNC_REPO }}
+        run: |
+          TC_ASSET="${{ steps.tc_key.outputs.tc_asset }}"
+          PREFIX="toolchain-airoha-${SOC}-${HOST_MODE}-"
+          mkdir -p /workdir/tc-dl
+          DL_ASSET=""
+          EXACT="false"
+
+          try_dl_tc() {
+            local repo="$1" tok="$2"
+            [ -n "$repo" ] && [ -n "$tok" ] || return 1
+            if GH_TOKEN="$tok" gh release download toolchain-cache --repo "$repo" -p "$TC_ASSET" -D /workdir/tc-dl --clobber 2>/dev/null; then
+              DL_ASSET="$TC_ASSET"
+              EXACT="true"
+              return 0
+            fi
+            local fb
+            fb="$(GH_TOKEN="$tok" gh release view toolchain-cache --repo "$repo" --json assets -q ".assets | sort_by(.createdAt) | reverse | map(select(.name | startswith(\"${PREFIX}\"))) | .[0].name // \"\"" 2>/dev/null || true)"
+            if [ -n "$fb" ] && GH_TOKEN="$tok" gh release download toolchain-cache --repo "$repo" -p "$fb" -D /workdir/tc-dl --clobber 2>/dev/null; then
+              DL_ASSET="$fb"
+              EXACT="false"
+              return 0
+            fi
+            return 1
+          }
+
+          if [ -z "${{ steps.cache_tc.outputs.cache-matched-key }}" ]; then
+            if ! try_dl_tc "$GITHUB_REPOSITORY" "$GH_TOKEN"; then
+              if [ -n "${SYNC_REPO:-}" ] && [ -n "${SYNC_TOKEN:-}" ]; then
+                echo "本仓库暂无 toolchain-cache，尝试从下游仓库复用工具链缓存..."
+                try_dl_tc "$SYNC_REPO" "$SYNC_TOKEN" || true
+              fi
+            fi
+          fi
+
+          if [ -n "$DL_ASSET" ]; then
+            echo "命中永久 Release (toolchain-cache): $DL_ASSET (exact=$EXACT)"
+            tar -I zstd -xf "/workdir/tc-dl/${DL_ASSET}" -C /workdir/openwrt
+            echo "restored=true" >> "$GITHUB_OUTPUT"
+            echo "exact=$EXACT" >> "$GITHUB_OUTPUT"
+          else
+            echo "未从 toolchain-cache Release 恢复"
+            echo "restored=false" >> "$GITHUB_OUTPUT"
+            echo "exact=false" >> "$GITHUB_OUTPUT"
+          fi
+          rm -rf /workdir/tc-dl
+
+      - name: Decide Toolchain Strategy
+        id: tc_state
+        run: |
+          EXACT="false"
+          RESTORED="false"
+          if [ "${NOCACHE}" != "true" ]; then
+            if [ "${{ steps.cache_tc.outputs.cache-hit }}" = "true" ] || [ "${{ steps.rel_tc.outputs.exact }}" = "true" ]; then
+              EXACT="true"
+              RESTORED="true"
+            elif [ -n "${{ steps.cache_tc.outputs.cache-matched-key }}" ] || [ "${{ steps.rel_tc.outputs.restored }}" = "true" ]; then
+              RESTORED="true"
+            fi
+          fi
+          echo "exact=${EXACT}" >> "$GITHUB_OUTPUT"
+          echo "restored=${RESTORED}" >> "$GITHUB_OUTPUT"
+          echo "CACHE_EXACT=${EXACT}" >> "$GITHUB_ENV"
+          echo "Toolchain strategy: restored=${RESTORED}, exact=${EXACT}"
+
+      - name: Restore Download Cache (dl)
+        id: dl_restore
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          key: an758x-dl-${{ env.SOURCE_SLUG }}-${{ env.REPO_BRANCH }}-${{ env.WEEK }}
+          restore-keys: |
+            an758x-dl-${{ env.SOURCE_SLUG }}-${{ env.REPO_BRANCH }}-
+          path: /workdir/openwrt/dl
+
+      - name: Update & Install Feeds
+        run: |
+          cd /workdir/openwrt
+          ./scripts/feeds update -a
+          if [ -f include/rust-package.mk ] && [ ! -f feeds/packages/lang/rust/rust-package.mk ]; then
+            echo "=== 迁移 feeds 中仍引用旧 feeds/packages/lang/rust 的 Makefile 到主树 include/rust-package.mk ==="
+            for mf in $(grep -rl 'feeds/packages/lang/rust/rust-package.mk' feeds/ --include=Makefile 2>/dev/null || true); do
+              echo "  migrating: $mf"
+              sed -i 's|$(TOPDIR)/feeds/packages/lang/rust/rust-package.mk|$(INCLUDE_DIR)/rust-package.mk|g' "$mf"
+              sed -i 's|feeds/packages/lang/rust/rust-package.mk|$(INCLUDE_DIR)/rust-package.mk|g' "$mf"
+              sed -i '/^PKG_BUILD_DEPENDS:=rust\/host$/d; s/[[:space:]]*rust\/host//g' "$mf"
+              sed -i 's|$(RUST_ARCH_DEPENDS)|$(RUST_PKG_DEPENDS)|g' "$mf"
+            done
+          fi
+          ./scripts/feeds install -a
+
+      - name: Pull Custom & Dual-FTTR Plugins (diy-part1.sh)
+        run: |
+          cd /workdir/openwrt
+          chmod +x "$GITHUB_WORKSPACE/diy-part1.sh"
+          if [ "$SOC" = "an7581" ]; then
+            export FTTR_PROFILE="all_fttr"
+          else
+            export FTTR_PROFILE="none"
+          fi
+          "$GITHUB_WORKSPACE/diy-part1.sh"
+
+      - name: Relax Cargo Offline Flags
+        continue-on-error: true
+        run: |
+          cd /workdir/openwrt
+          bash "$GITHUB_WORKSPACE/scripts/patch-cargo-offline.sh" /workdir/openwrt
+
+      - name: Generate Superset ImageBuilder Config
+        run: |
+          cd /workdir/openwrt
+          [ -d "$GITHUB_WORKSPACE/files" ] && mkdir -p files && rsync -a "$GITHUB_WORKSPACE/files/" files/
+          [ -d files/sbin ] && chmod +x files/sbin/* 2>/dev/null || true
+          [ -d files/etc/uci-defaults ] && chmod +x files/etc/uci-defaults/* 2>/dev/null || true
+          [ -f files/etc/rc.local ] && chmod +x files/etc/rc.local || true
+          [ -f files/etc/openclash/core/clash_meta ] && chmod +x files/etc/openclash/core/clash_meta || true
+          [ -d files/etc/openclash/custom ] && chmod +x files/etc/openclash/custom/*.sh 2>/dev/null || true
+
+          python3 "$GITHUB_WORKSPACE/scripts/gen_ib_superset_config.py" \
+            --soc "$SOC" \
+            --configs-dir "$GITHUB_WORKSPACE/configs" \
+            --openwrt-dir /workdir/openwrt \
+            --output /workdir/openwrt/.config
+
+          chmod +x "$GITHUB_WORKSPACE/diy-part2.sh"
+          FW_AUTHOR="${FW_AUTHOR:-an758x}" "$GITHUB_WORKSPACE/diy-part2.sh"
+
+      - name: Prepare Prebuilt Host Toolchains (Go / LLVM / Rust)
+        if: env.PREBUILT_HOST == 'true'
+        continue-on-error: true
+        run: |
+          cd /workdir/openwrt
+          dos2unix "$GITHUB_WORKSPACE/scripts/prepare-build-host.sh" "$GITHUB_WORKSPACE/scripts/prepare-rust.sh" 2>/dev/null || true
+          bash "$GITHUB_WORKSPACE/scripts/prepare-build-host.sh" /workdir/openwrt
+          bash "$GITHUB_WORKSPACE/scripts/prepare-rust.sh" /workdir/openwrt
+
+      - name: Validate Configuration (defconfig)
+        run: |
+          cd /workdir/openwrt
+          bash "$GITHUB_WORKSPACE/scripts/defconfig.sh" /workdir/openwrt
+
+          for sym in CONFIG_IB=y CONFIG_IB_STANDALONE=y "CONFIG_TARGET_airoha_${SOC}=y"; do
+            if ! grep -qx "$sym" .config; then
+              echo "::error::关键构建符号缺失: $sym"
+              exit 1
+            fi
+          done
+
+          for p in kmod-airoha-xpon kmod-airoha-pon-frontend airoha-pond airoha-ponctl \
+                   kmod-regulator-userspace-consumer \
+                   luci-app-pon luci-app-airoha-npu luci-app-pon-status luci-app-natmode luci-app-igmpproxy \
+                   tar xz-utils printer-support kmod-usb-printer luci-compat luci-lua-runtime; do
+            if ! grep -qE "^CONFIG_PACKAGE_${p}=(y|m)$" .config; then
+              echo "::error::关键 PON/定制插件在 defconfig 后未启用: $p"
+              echo "=== .config tar/store/printer ==="
+              grep -nE 'PACKAGE_(tar|luci-app-store|kmod-usb-printer|luci-app-usb-printer|printer-support)\b|USB_PRINTER' .config || true
+              echo "=== tmp/.config-package.in (with leading whitespace) ==="
+              grep -n -B 2 -A 14 -E '^[[:space:]]*(menu)?config PACKAGE_(tar|luci-app-store|kmod-usb-printer|luci-app-usb-printer)$' tmp/.config-package.in || true
+              echo "=== tmp/.config-package.in (printer-support) ==="
+              grep -n -C 5 'printer-support' tmp/.config-package.in || true
+              echo "=== tmp/.packageinfo (printer-support) ==="
+              grep -n -A 10 '^Package: printer-support$' tmp/.packageinfo || true
+              echo "=== scripts/package-metadata.pl / tar check ==="
+              grep -n 'PACKAGE_tar' .config tmp/.config-package.in || true
+              echo "=== grep tar/store/printer in defconfig.log ==="
+              grep -iE 'PACKAGE_tar|luci-app-store|usb-printer|printer-support|\btar\b' /tmp/defconfig.log | head -n 40 || true
+              exit 1
+            fi
+          done
+
+          if [ -d package/custom/open-app-filter ] && [ -e package/feeds/packages/open-app-filter ]; then
+            echo "::error::feeds/packages/open-app-filter 未清理，会产生冲突的 kmod-oaf (+kmod-ipt-conntrack)"
+            exit 1
+          fi
+
+          if [ "$SOC" = "an7581" ]; then
+            if ! grep -qx "CONFIG_PACKAGE_openwrt-fttr=y" .config; then
+              echo "::error::AN7581 底座未启用 openwrt-fttr=y"
+              exit 1
+            fi
+            for p in kmod-h3c-fmcs kmod-fiberhome-fsl luci-app-fttr; do
+              if ! grep -qE "^CONFIG_PACKAGE_${p}=(y|m)$" .config; then
+                echo "::error::AN7581 FTTR 相关包未纳入超集: $p"
+                exit 1
+              fi
+            done
+            if [ -d package/custom/h3c-fmcs-firmware ] && ! grep -qE "^CONFIG_PACKAGE_h3c-fmcs-firmware=(y|m)$" .config; then
+              echo "::error::AN7581 FTTR 相关包未纳入超集: h3c-fmcs-firmware"
+              exit 1
+            fi
+          fi
+          if [ -f include/rust-package.mk ] && [ ! -f feeds/packages/lang/rust/Makefile ]; then
+            if ! grep -qx "CONFIG_USE_RUST_TOOLCHAIN=y" .config; then
+              echo "::error::主树 Rust 工具链未启用 (CONFIG_USE_RUST_TOOLCHAIN=y)"
+              exit 1
+            fi
+          fi
+          echo "✅ ${SOC} 超集 ImageBuilder 配置校验通过"
+
+      - name: Prepare Restored Toolchain Stamps
+        if: steps.tc_state.outputs.restored == 'true'
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/pwrt-cache.sh" prepare /workdir/openwrt
+
+      - name: Ensure In-Tree Prebuilt Rust Toolchain Installed
+        if: env.ONLY_SYNC_TOOLCHAIN != 'true'
+        run: |
+          cd /workdir/openwrt
+          if grep -qx 'CONFIG_USE_RUST_TOOLCHAIN=y' .config && [ ! -f staging_dir/host/stamp/.rust_files ]; then
+            echo "=== 安装 OpenWrt 内置预编译 Rust 工具链 (tools/rust) ==="
+            rm -f staging_dir/host/bin/cargo staging_dir/host/bin/rustc staging_dir/host/bin/rustdoc \
+                  staging_dir/host/stamp/.rust_installed staging_dir/hostpkg/stamp/.rust_installed 2>/dev/null || true
+            make tools/rust/download -j4
+            make tools/rust/compile -j"$(nproc)" || make tools/rust/compile -j1 V=s
+          fi
+
+      - name: Download & Compile Cross-Toolchain
+        if: env.ONLY_SYNC_TOOLCHAIN != 'true' && steps.tc_state.outputs.exact != 'true'
+        run: |
+          cd /workdir/openwrt
+          for i in 1 2 3; do
+            make tools/download toolchain/download -j8 && break || sleep 5
+          done
+          make tools/install -j"$(nproc)" || make tools/install -j1 V=s
+          make toolchain/install -j"$(nproc)" || make toolchain/install -j1 V=s
+          mkdir -p tmp && echo 1 > tmp/.build
+
+      - name: Persist Toolchain to Permanent Release (toolchain-cache)
+        if: env.ONLY_SYNC_TOOLCHAIN != 'true' || steps.tc_state.outputs.restored == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd /workdir/openwrt
+          TC_ASSET="${{ steps.tc_key.outputs.tc_asset }}"
+          if [ "${NOCACHE}" != "true" ] && [ "${ONLY_SYNC_TOOLCHAIN}" != "true" ]; then
+            if gh release view toolchain-cache --repo "$GITHUB_REPOSITORY" --json assets -q ".assets[].name" 2>/dev/null | grep -Fxq "${TC_ASSET}"; then
+              echo "toolchain-cache Release 已存在 ${TC_ASSET}，跳过上传。"
+              exit 0
+            fi
+          fi
+
+          if ! compgen -G "staging_dir/tool*" >/dev/null || ! compgen -G "staging_dir/host*" >/dev/null; then
+            echo "::error::未找到已编好的 staging_dir/{host*,tool*}，无法打包工具链"
+            exit 1
+          fi
+
+          mkdir -p /workdir/tc-release
+          tar -I 'zstd -T0 -12' -cf "/workdir/tc-release/${TC_ASSET}" staging_dir/host* staging_dir/tool*
+          ls -lh "/workdir/tc-release/${TC_ASSET}"
+
+          UPLOAD_OK=0
+          for attempt in 1 2 3 4 5; do
+            if gh release view toolchain-cache --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              if gh release upload toolchain-cache "/workdir/tc-release/${TC_ASSET}" --repo "$GITHUB_REPOSITORY" --clobber; then
+                UPLOAD_OK=1
+                break
+              fi
+            else
+              if gh release create toolchain-cache "/workdir/tc-release/${TC_ASSET}" --repo "$GITHUB_REPOSITORY" \
+                --title "Permanent Toolchain Cache (AN7581 & AN7583)" \
+                --notes "自动维护的 AN7581 / AN7583 交叉编译工具链永久缓存，供 Rebuild Unified Base ImageBuilder 跨 7 天免编译秒拉恢复。"; then
+                UPLOAD_OK=1
+                break
+              fi
+            fi
+            sleep $((attempt * 5))
+          done
+          rm -rf /workdir/tc-release
+          [ "$UPLOAD_OK" -eq 1 ] || { echo "::error::上传 toolchain-cache Release 失败"; exit 1; }
+
+      - name: Save Early Toolchain Cache
+        if: (!cancelled()) && env.ONLY_SYNC_TOOLCHAIN != 'true' && steps.cache_tc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          key: an758x-tc-${{ env.SOC }}-${{ env.HOST_MODE }}-${{ steps.tc_key.outputs.tc_hash }}
+          path: |
+            /workdir/openwrt/staging_dir/host*
+            /workdir/openwrt/staging_dir/tool*
+
+      - name: Download Package Sources
+        id: pkg_dl
+        if: env.ONLY_SYNC_TOOLCHAIN != 'true'
+        run: |
+          cd /workdir/openwrt
+          OK=0
+          for i in 1 2 3; do
+            echo "===== make download 第 $i 次尝试 ====="
+            if make download -j8; then
+              OK=1
+              break
+            fi
+            sleep 5
+          done
+          find dl -size -1024c -type f -delete 2>/dev/null || true
+          [ "$OK" -eq 1 ] || { echo "::error::make download 连续 3 次失败"; exit 1; }
+
+      - name: Save Download Cache
+        if: success() && env.ONLY_SYNC_TOOLCHAIN != 'true' && steps.dl_restore.outputs.cache-hit != 'true' && steps.pkg_dl.outcome == 'success'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          key: an758x-dl-${{ env.SOURCE_SLUG }}-${{ env.REPO_BRANCH }}-${{ env.WEEK }}
+          path: /workdir/openwrt/dl
+
+      - name: Compile Packages, Kernel & Standalone ImageBuilder
+        id: compile
+        if: env.ONLY_SYNC_TOOLCHAIN != 'true'
+        run: |
+          cd /workdir/openwrt
+          JOBS="$(awk -v p="$(nproc)" '/^MemAvailable:/{m=int($2/2097152)+1} END{print m<p?m:p}' /proc/meminfo)"
+          JOBS="$(( JOBS < 1 ? 1 : JOBS ))"
+          echo "JOBS=${JOBS}" >> "$GITHUB_ENV"
+          LOGDIR="$GITHUB_WORKSPACE/build-logs-${SOC}"
+          mkdir -p "$LOGDIR"
+          : > "$LOGDIR/build.log"
+
+          set -o pipefail
+          handle_compile_fail() {
+            local fallback_target="${1:-}"
+            local failed_line failed_sub is_host target_to_run
+            failed_line="$(grep -oE 'ERROR: [^ ]+( \[host\])? failed to build' "$LOGDIR/build.log" | tail -1 || true)"
+            is_host=0
+            case "$failed_line" in
+              *" [host] "*) is_host=1 ;;
+            esac
+            failed_sub="$(printf '%s' "$failed_line" | sed -E 's/^ERROR: //; s/ \[host\]//; s/ failed to build$//')"
+            if [ -n "$failed_sub" ]; then
+              if [ "$is_host" -eq 1 ]; then
+                target_to_run="${failed_sub}/host/compile"
+              else
+                target_to_run="${failed_sub}/compile"
+              fi
+            elif grep -q 'make\[2\] target/install' "$LOGDIR/build.log"; then
+              target_to_run="target/install"
+            elif grep -q 'make\[2\] package/install' "$LOGDIR/build.log"; then
+              target_to_run="package/install"
+            else
+              target_to_run="$fallback_target"
+            fi
+            if [ -n "$target_to_run" ]; then
+              echo "::warning::定位到失败目标 ${target_to_run}，单独 V=s 打印真实报错..."
+              make -j1 V=s "$target_to_run" >> "$LOGDIR/build.log" 2>&1 || true
+            fi
+            tail -120 "$LOGDIR/build.log"
+            exit 1
+          }
+
+          echo "=== Phase 1/3: Compiling target/linux (${SOC}) ===" | tee -a "$LOGDIR/build.log"
+          if ! make target/linux/compile -j"$(nproc)" 2>&1 | tee -a "$LOGDIR/build.log"; then
+            handle_compile_fail "target/linux/compile"
+          fi
+
+          if [ -e package/feeds/packages/golang1.27 ]; then
+            echo "=== Phase 2/3: Compiling golang1.27/host ===" | tee -a "$LOGDIR/build.log"
+            if ! { make package/feeds/packages/golang-bootstrap/host/compile -j"$(nproc)" && make package/feeds/packages/golang1.27/host/compile -j"$(nproc)"; } 2>&1 | tee -a "$LOGDIR/build.log"; then
+              handle_compile_fail "package/feeds/packages/golang1.27/host/compile"
+            fi
+          fi
+
+          echo "=== Phase 3/3: Compiling all packages & Standalone ImageBuilder ===" | tee -a "$LOGDIR/build.log"
+          if ! make -j"${JOBS}" 2>&1 | tee -a "$LOGDIR/build.log"; then
+            handle_compile_fail "world"
+          fi
+          df -hT
+
+      - name: Upload Build Logs on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: base-ib-logs-${{ env.SOC }}-${{ github.run_id }}
+          path: ${{ github.workspace }}/build-logs-${{ env.SOC }}
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Assemble Standalone ImageBuilder Artifact (Dual-FTTR for AN7581)
+        if: env.ONLY_SYNC_TOOLCHAIN != 'true'
+        run: |
+          mkdir -p /workdir/ib-stage /workdir/ib-release
+          IB_BUILT="$(find "/workdir/openwrt/bin/targets/airoha/${SOC}" -maxdepth 1 -name '*imagebuilder*.tar.zst' | head -n 1)"
+          if [ -z "$IB_BUILT" ] || [ ! -f "$IB_BUILT" ]; then
+            echo "::error::未在 /workdir/openwrt/bin/targets/airoha/${SOC} 找到 ImageBuilder 归档"
+            ls -la "/workdir/openwrt/bin/targets/airoha/${SOC}" || true
+            exit 1
+          fi
+
+          tar -I zstd -xf "$IB_BUILT" -C /workdir/ib-stage
+          IB_ROOT="$(find /workdir/ib-stage -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          mkdir -p "$IB_ROOT/packages"
+
+          # Collect all compiled APKs from bin/ into ImageBuilder packages/
+          find /workdir/openwrt/bin -name '*.apk' -exec cp -n {} "$IB_ROOT/packages/" \;
+
+          # Ensure all compiled board DTBs exist in IB_KDIR
+          IB_KDIR="$(find "$IB_ROOT/build_dir" -maxdepth 2 -type d -name "linux-airoha_${SOC}" | head -n 1)"
+          if [ -n "$IB_KDIR" ]; then
+            find /workdir/openwrt/build_dir -path "*/linux-airoha_${SOC}/image-*.dtb" -exec cp -n {} "$IB_KDIR/" \; || true
+            find /workdir/openwrt/build_dir -path "*/linux-airoha_${SOC}/*-kernel.bin" -exec cp -n {} "$IB_KDIR/" \; || true
+          fi
+
+          if [ "$SOC" = "an7581" ]; then
+            mkdir -p "$IB_ROOT/fttr-variants/h3c_hm2004-du" "$IB_ROOT/fttr-variants/fiberhome_an4475-g2"
+            H3C_APK="$(find /workdir/openwrt/bin -name 'openwrt-fttr-*.apk' | head -n 1)"
+            if [ -z "$H3C_APK" ] || [ ! -f "$H3C_APK" ]; then
+              echo "::error::Pass 1 未产出来自 H3C 平台的 openwrt-fttr APK"
+              exit 1
+            fi
+            cp -f "$H3C_APK" "$IB_ROOT/fttr-variants/h3c_hm2004-du/"
+
+            echo "=== AN7581 Pass 2: 编译 FiberHome AN4475-G2 平台 openwrt-fttr 变体 ==="
+            cd /workdir/openwrt
+            sed -i '/^CONFIG_FTTR_PLATFORM_/d; /^# CONFIG_FTTR_PLATFORM_/d' .config
+            cat >> .config <<'EOF'
+          # CONFIG_FTTR_PLATFORM_H3C_HM2004_DU is not set
+          CONFIG_FTTR_PLATFORM_FIBERHOME_AN4475_G2=y
+          # CONFIG_FTTR_PLATFORM_TIANYI_TYFZA1 is not set
+          EOF
+            bash "$GITHUB_WORKSPACE/scripts/defconfig.sh" /workdir/openwrt
+            find bin -name 'openwrt-fttr-*.apk' -delete
+            make package/custom/openwrt-fttr/clean package/custom/openwrt-fttr/compile -j"${JOBS:-2}" V=s
+
+            AN4475_APK="$(find /workdir/openwrt/bin -name 'openwrt-fttr-*.apk' | head -n 1)"
+            if [ -z "$AN4475_APK" ] || [ ! -f "$AN4475_APK" ]; then
+              echo "::error::Pass 2 未产出来自 AN4475-G2 平台的 openwrt-fttr APK"
+              exit 1
+            fi
+            cp -f "$AN4475_APK" "$IB_ROOT/fttr-variants/fiberhome_an4475-g2/"
+          fi
+
+          (
+            cd "$IB_ROOT"
+            make _check_keys
+            make package_index
+          )
+          if [ ! -s "$IB_ROOT/packages/packages.adb" ]; then
+            echo "::error::组装后的 Base ImageBuilder 缺少有效 packages/packages.adb"
+            exit 1
+          fi
+
+          IB_ASSET="ib-airoha-${SOC}.tar.zst"
+          tar -I 'zstd -T0 -19' -cf "/workdir/ib-release/${IB_ASSET}" -C /workdir/ib-stage "$(basename "$IB_ROOT")"
+          ls -lh "/workdir/ib-release/${IB_ASSET}"
+
+      - name: Upload Clean Base ImageBuilder to Public & Downstream Releases (base-ib)
+        if: env.ONLY_SYNC_TOOLCHAIN != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYNC_TOKEN: ${{ secrets.PRIVATE_SYNC_TOKEN }}
+          SYNC_REPO: ${{ secrets.PRIVATE_SYNC_REPO }}
+        run: |
+          set -euo pipefail
+          IB_ASSET="ib-airoha-${SOC}.tar.zst"
+
+          upload_release() {
+            local repo="$1" tok="$2"
+            for attempt in 1 2 3 4 5; do
+              if GH_TOKEN="$tok" gh release view base-ib-slim --repo "$repo" >/dev/null 2>&1; then
+                if GH_TOKEN="$tok" gh release upload base-ib-slim "/workdir/ib-release/${IB_ASSET}" --repo "$repo" --clobber; then
+                  return 0
+                fi
+              else
+                if GH_TOKEN="$tok" gh release create base-ib-slim "/workdir/ib-release/${IB_ASSET}" --repo "$repo" \
+                  --title "Slim Base ImageBuilder (AN7581 & AN7583, detached pkgs)" \
+                  --notes "Airoha AN7581 / AN7583 精简版独立 ImageBuilder 底座（已摘出应用层包至 OpenWrt-AN758X-pkgs，保留内核/kmod/FTTR/基础依赖），供 Fast Pack 1~3 分钟极速重打包。"; then
+                  return 0
+                fi
+              fi
+              sleep $((attempt * 5))
+            done
+            return 1
+          }
+
+          upload_release "$GITHUB_REPOSITORY" "$GH_TOKEN" || { echo "::error::上传本仓库 base-ib Release 失败"; exit 1; }
+          if [ -n "${SYNC_REPO:-}" ] && [ -n "${SYNC_TOKEN:-}" ]; then
+            echo "正在同步底座资产到下游仓库 base-ib..."
+            upload_release "$SYNC_REPO" "$SYNC_TOKEN" || { echo "::error::同步下游仓库 base-ib Release 失败"; exit 1; }
+          fi
+
+  finalize-base-ib:
+    name: Finalize Base-IB Fingerprint & Sync Downstream
+    needs: [prepare, rebuild-base-ib]
+    if: needs.prepare.outputs.should_build == 'true' && needs.rebuild-base-ib.result == 'success' && (inputs.only_sync_toolchain || 'false') != 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Record Upstream Fingerprint in Public & Downstream Releases (base-ib)
+        if: needs.prepare.outputs.stamp_fingerprint == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYNC_TOKEN: ${{ secrets.PRIVATE_SYNC_TOKEN }}
+          SYNC_REPO: ${{ secrets.PRIVATE_SYNC_REPO }}
+          UPSTREAM_FP: ${{ needs.prepare.outputs.upstream_fp }}
+          UPSTREAM_SUMMARY: ${{ needs.prepare.outputs.upstream_summary }}
+        run: |
+          set -euo pipefail
+          BUILD_TIME="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S CST')"
+          NOTES="$(printf 'Airoha AN7581 / AN7583 精简版独立 ImageBuilder 底座（已摘出应用层包至 OpenWrt-AN758X-pkgs，保留内核/kmod/FTTR/基础依赖），供 Fast Pack 1~3 分钟极速重打包。\n\n- Updated: %s\n- Upstream: `%s`\n- [upstream-fingerprint: %s]\n' "$BUILD_TIME" "$UPSTREAM_SUMMARY" "$UPSTREAM_FP")"
+          gh release edit base-ib-slim --repo "$GITHUB_REPOSITORY" --notes "$NOTES"
+          if [ -n "${SYNC_REPO:-}" ] && [ -n "${SYNC_TOKEN:-}" ]; then
+            GH_TOKEN="$SYNC_TOKEN" gh release edit base-ib-slim --repo "$SYNC_REPO" --notes "$NOTES"
+          fi
+
+      - name: Dispatch Downstream fast-pack.yml (best-effort)
+        if: (inputs.run_fast_pack || 'true') != 'false'
+        continue-on-error: true
+        env:
+          SYNC_TOKEN: ${{ secrets.PRIVATE_SYNC_TOKEN }}
+          SYNC_REPO: ${{ secrets.PRIVATE_SYNC_REPO }}
+        run: |
+          if [ -n "${SYNC_REPO:-}" ] && [ -n "${SYNC_TOKEN:-}" ]; then
+            GH_TOKEN="$SYNC_TOKEN" gh workflow run fast-pack.yml --repo "$SYNC_REPO" --ref main -f config_file=all
+          fi
