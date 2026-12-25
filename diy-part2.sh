@@ -240,6 +240,33 @@ THEMEEOF
 chmod +x files/etc/uci-defaults/98-theme-vantage
 echo "✅ uci-defaults 默认主题脚本已写入（Vantage）"
 
+# ---- 4b4. 运行期：首启将 APK 软件源切换为北京大学国内镜像 ----
+cat > files/etc/uci-defaults/98-apk-mirror-pku <<'PKUEOF'
+#!/bin/sh
+FEED="/etc/apk/repositories.d/distfeeds.list"
+TARGET=""
+ARCH=""
+if [ -r /etc/openwrt_release ]; then
+	TARGET="$(sed -n "s/^DISTRIB_TARGET=['\"]\([^'\"]*\)['\"]$/\1/p" /etc/openwrt_release | head -n 1)"
+	ARCH="$(sed -n "s/^DISTRIB_ARCH=['\"]\([^'\"]*\)['\"]$/\1/p" /etc/openwrt_release | head -n 1)"
+fi
+[ -n "$TARGET" ] || TARGET="airoha/an7581"
+[ -n "$ARCH" ] || ARCH="aarch64_cortex-a53"
+mkdir -p /etc/apk/repositories.d
+cat > "$FEED" <<EOF
+# 国内加速源（北京大学开源软件镜像站）
+https://mirrors.pku.edu.cn/immortalwrt/snapshots/targets/${TARGET}/packages/packages.adb
+https://mirrors.pku.edu.cn/immortalwrt/snapshots/packages/${ARCH}/base/packages.adb
+https://mirrors.pku.edu.cn/immortalwrt/snapshots/packages/${ARCH}/luci/packages.adb
+https://mirrors.pku.edu.cn/immortalwrt/snapshots/packages/${ARCH}/packages/packages.adb
+https://mirrors.pku.edu.cn/immortalwrt/snapshots/packages/${ARCH}/routing/packages.adb
+https://mirrors.pku.edu.cn/immortalwrt/snapshots/packages/${ARCH}/telephony/packages.adb
+EOF
+exit 0
+PKUEOF
+chmod +x files/etc/uci-defaults/98-apk-mirror-pku
+echo "✅ uci-defaults APK 软件源脚本已写入（PKU 国内镜像）"
+
 # ---- 4c. 确保 hostapd 支持 160MHz / 11ax ----
 # wpad-openssl 是完整版；wpad-basic / hostapd-basic 精简版 160MHz 可能不生效。
 if [ -f .config ]; then
