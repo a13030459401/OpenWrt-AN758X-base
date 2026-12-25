@@ -449,9 +449,15 @@ jobs:
             if ! grep -qE "^CONFIG_PACKAGE_${p}=(y|m)$" .config; then
               echo "::error::关键 PON/定制插件在 defconfig 后未启用: $p"
               echo "=== defconfig 相关状态 ==="
-              grep -E 'luci-app-store|luci-lib-taskd|luci-lib-xterm|taskd|script-utils|coreutils-stty|libuci-lua|curl|tar|mount-utils|luci-theme-vantage|usb-printer|p910nd' .config || true
-              echo "=== .packageinfo ($p) ==="
-              awk -v p="$p" '$0 == "Package: " p {f=1} f {print; if (/^$/) f=0}' tmp/.packageinfo || true
+              grep -E '^(CONFIG_PACKAGE_|# CONFIG_PACKAGE_)(luci-app-store|luci-lib-taskd|luci-lib-xterm|taskd|script-utils|coreutils-stty|coreutils|libuci-lua|curl|tar|mount-utils|luci-theme-vantage|kmod-usb-printer|luci-app-usb-printer|p910nd|luci-lua-runtime|bzip2|libacl|libattr|libzstd|xz)([= ]|$)' .config || true
+              echo "=== tmp/.packageinfo ($p & tar) ==="
+              awk '$0 == "Package: '"$p"'" || $0 == "Package: tar" || $0 == "Package: kmod-usb-printer" || $0 == "Package: luci-app-usb-printer" {f=1} f {print; if (/^$/) f=0}' tmp/.packageinfo || true
+              echo "=== tmp/.config-package.in (tar & $p) ==="
+              awk '$0 ~ /^(menu)?config PACKAGE_(tar|'"$p"'|kmod-usb-printer|luci-app-usb-printer)$/ {f=1; n=0} f {print; n++; if (n>=15 || /^$/) f=0}' tmp/.config-package.in || true
+              echo "=== defconfig.log matches ==="
+              grep -iE 'tar|store|usb-printer|p910nd|recursive|warning' /tmp/defconfig.log | head -n 60 || true
+              echo "=== package/feeds/packages/tar ==="
+              ls -la package/feeds/packages/tar package/feeds/luci/luci-app-usb-printer package/custom/luci-app-store 2>&1 || true
               exit 1
             fi
           done
