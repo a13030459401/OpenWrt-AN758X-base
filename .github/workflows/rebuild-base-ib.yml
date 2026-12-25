@@ -444,7 +444,7 @@ jobs:
           for p in kmod-airoha-xpon kmod-airoha-pon-frontend airoha-pond airoha-ponctl \
                    kmod-regulator-userspace-consumer \
                    luci-app-pon luci-app-airoha-npu luci-app-pon-status luci-app-natmode luci-app-igmpproxy \
-                   luci-theme-vantage luci-app-store kmod-usb-printer p910nd luci-app-usb-printer \
+                   luci-theme-vantage luci-app-store tar xz-utils printer-support kmod-usb-printer p910nd luci-app-usb-printer \
                    luci-app-passwall2 luci-app-openclash npc luci-app-npc; do
             if ! grep -qE "^CONFIG_PACKAGE_${p}=(y|m)$" .config; then
               echo "::error::关键 PON/定制插件在 defconfig 后未启用: $p"
