@@ -285,6 +285,12 @@ if [ "$ADD_AIROHA_NPU" = "true" ]; then
     mv "$PODIR/es/luci-app-airoha-npu.po" "$PODIR/es/airoha-npu.po"
   fi
   echo "   po/zh_Hans: $(ls -1 "$PODIR/zh_Hans/" 2>/dev/null | tr '\n' ' ')"
+  # BusyBox tr 未启用 [:print:] 字符类，替换为八进制 ASCII 范围避免 NPU 固件版本显示为 Unknown
+  NPU_RPCD="$PKG_DIR/luci-app-airoha-npu/root/usr/libexec/rpcd/luci.airoha_npu"
+  if [ -f "$NPU_RPCD" ] && grep -q "tr -c '\[:print:\]'" "$NPU_RPCD"; then
+    sed -i "s|tr -c '\[:print:\]' '\\\\n'|tr -c '\\\\040-\\\\176' '\\\\n'|g" "$NPU_RPCD"
+    echo "✅ 已修补 luci.airoha_npu: tr -c '[:print:]' -> '\\040-\\176'（兼容 BusyBox tr）"
+  fi
 fi
 
 # --- passwall ---
