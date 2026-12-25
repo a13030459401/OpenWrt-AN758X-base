@@ -11,7 +11,12 @@ echo "=========================================="
 echo "默认值定制：时区 + 5G WiFi (diy-part2.sh)"
 echo "=========================================="
 
-# 5G 无线参数（编译期常量，写进生成的 uci-defaults 脚本）
+# 后台默认 LAN IP 与无线参数（编译期常量，写进 config_generate / uci-defaults）
+LAN_IP="${LAN_IP:-192.168.2.1}"
+WIFI_2G_SSID="${WIFI_2G_SSID:-Ponwrt-2.4G}"
+WIFI_5G_SSID="${WIFI_5G_SSID:-Ponwrt-5G}"
+WIFI_ENCRYPTION="${WIFI_ENCRYPTION:-psk2}"
+WIFI_KEY="${WIFI_KEY:-password}"
 WIFI_5G_COUNTRY="${WIFI_5G_COUNTRY:-CN}"       # 国家代码（CN = 中国）
 WIFI_5G_CHANNEL="${WIFI_5G_CHANNEL:-auto}"     # 信道（auto = 自动选择）
 WIFI_5G_HTMODE="${WIFI_5G_HTMODE:-HE160}"      # 160MHz（WiFi6）；回落 HE80
@@ -32,10 +37,32 @@ if [ -f "$CFG" ]; then
   # 兼容 @system[-1]（旧）与 @system[0]（OpenWrt 21+）
   sed -i "s/option timezone.*/option timezone 'CST-8'/" "$CFG"
   sed -i "s/option zonename.*/option zonename 'Asia\/Shanghai'/" "$CFG"
-  echo "✅ config_generate 默认时区 -> CST-8 / Asia/Shanghai"
+  sed -i "s/192\.168\.1\.1/${LAN_IP}/g" "$CFG"
+  echo "✅ config_generate 默认时区 -> CST-8 / Asia/Shanghai，默认 LAN IP -> ${LAN_IP}"
 else
   echo "::warning::未找到 $CFG，跳过默认值修改"
 fi
+
+# 1b. uci-defaults：首启确保后台默认 IP 为 ${LAN_IP}（仅当仍为出厂 192.168.1.1 时修改）
+mkdir -p files/etc/uci-defaults
+cat > files/etc/uci-defaults/98-lan-ip <<LANEOF
+#!/bin/sh
+LAN_CUR="\$(uci -q get network.lan.ipaddr 2>/dev/null)"
+case "\$LAN_CUR" in
+	192.168.1.1)
+		uci -q set network.lan.ipaddr='${LAN_IP}'
+		uci -q commit network
+		;;
+	192.168.1.1/*)
+		MASK="\${LAN_CUR#192.168.1.1}"
+		uci -q set network.lan.ipaddr="${LAN_IP}\${MASK}"
+		uci -q commit network
+		;;
+esac
+exit 0
+LANEOF
+chmod +x files/etc/uci-defaults/98-lan-ip
+echo "✅ uci-defaults LAN IP 脚本已写入 (${LAN_IP})"
 
 # 2. uci-defaults：保留旧配置升级时也强制刷成中国时区
 mkdir -p files/etc/uci-defaults
@@ -159,6 +186,59 @@ exit 0
 UCEOF
 chmod +x files/etc/uci-defaults/96-wifi-5g-cn
 echo "✅ uci-defaults 5G WiFi 脚本已写入（country=$WIFI_5G_COUNTRY channel=$WIFI_5G_CHANNEL htmode=$WIFI_5G_HTMODE）"
+
+# ---- 4b2. 运行期：首启设置默认 WiFi 名称（分 2.4G / 5G）与密码 ----
+cat > files/etc/uci-defaults/98-wifi-ponwrt <<WIFIEOF
+#!/bin/sh
+if [ ! -f /etc/config/wireless ]; then
+	command -v wifi >/dev/null 2>&1 && wifi config >/dev/null 2>&1
+fi
+[ -f /etc/config/wireless ] || exit 0
+
+changed=0
+for dev in \$(uci -q show wireless | sed -n 's/^wireless\.\([A-Za-z0-9_-]*\)=wifi-device\$/\1/p'); do
+	band="\$(uci -q get wireless.\$dev.band 2>/dev/null)"
+	hwmode="\$(uci -q get wireless.\$dev.hwmode 2>/dev/null)"
+	ssid=""
+	if [ "\$band" = "2g" ] || { [ -z "\$band" ] && { [ "\$hwmode" = "11g" ] || [ "\$hwmode" = "11b" ] || [ "\$hwmode" = "11ng" ]; }; }; then
+		ssid='${WIFI_2G_SSID}'
+	elif [ "\$band" = "5g" ] || { [ -z "\$band" ] && { [ "\$hwmode" = "11a" ] || [ "\$hwmode" = "11na" ] || [ "\$hwmode" = "11ac" ]; }; }; then
+		ssid='${WIFI_5G_SSID}'
+	fi
+	[ -n "\$ssid" ] || continue
+	for iface in \$(uci -q show wireless | sed -n 's/^wireless\.\([A-Za-z0-9_-]*\)=wifi-iface\$/\1/p'); do
+		idevice="\$(uci -q get wireless.\$iface.device 2>/dev/null)"
+		imode="\$(uci -q get wireless.\$iface.mode 2>/dev/null)"
+		if [ "\$idevice" = "\$dev" ] && [ "\$imode" = "ap" ]; then
+			uci -q set wireless.\$iface.ssid="\$ssid"
+			uci -q set wireless.\$iface.encryption='${WIFI_ENCRYPTION}'
+			uci -q set wireless.\$iface.key='${WIFI_KEY}'
+			uci -q set wireless.\$iface.disabled='0'
+			changed=1
+		fi
+	done
+done
+if [ "\$changed" = "1" ]; then
+	uci -q commit wireless
+	command -v wifi >/dev/null 2>&1 && wifi reload >/dev/null 2>&1 || true
+fi
+exit 0
+WIFIEOF
+chmod +x files/etc/uci-defaults/98-wifi-ponwrt
+echo "✅ uci-defaults WiFi 名称/密码脚本已写入（2.4G=$WIFI_2G_SSID / 5G=$WIFI_5G_SSID / $WIFI_ENCRYPTION）"
+
+# ---- 4b3. 运行期：首启默认主题设为 Vantage ----
+cat > files/etc/uci-defaults/98-theme-vantage <<'THEMEEOF'
+#!/bin/sh
+if [ -d /www/luci-static/vantage ]; then
+	uci -q set luci.themes.Vantage='/luci-static/vantage'
+	uci -q set luci.main.mediaurlbase='/luci-static/vantage'
+	uci -q commit luci
+fi
+exit 0
+THEMEEOF
+chmod +x files/etc/uci-defaults/98-theme-vantage
+echo "✅ uci-defaults 默认主题脚本已写入（Vantage）"
 
 # ---- 4c. 确保 hostapd 支持 160MHz / 11ax ----
 # wpad-openssl 是完整版；wpad-basic / hostapd-basic 精简版 160MHz 可能不生效。

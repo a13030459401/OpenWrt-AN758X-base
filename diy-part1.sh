@@ -20,6 +20,8 @@ mkdir -p "$PKG_DIR"
 # 温度不走插件：autocore 的 /sbin/tempinfo 提供（见 files/sbin/tempinfo）
 # ---------------------------------------------------------
 : "${ADD_AIROHA_NPU:=false}"    # luci-app-airoha-npu：Airoha SoC 状态页（NPU/CPU/Frame Engine/PPE）
+: "${ADD_VANTAGE:=true}"        # luci-theme-vantage：Vantage 主题（默认主题）
+: "${ADD_ISTORE:=true}"         # luci-app-store：iStore 应用商店（含 taskd / luci-lib-taskd / luci-lib-xterm）
 : "${ADD_FLUENT:=true}"         # luci-theme-fluent：Fluent 2 风格主题
 : "${ADD_FLUENT_LITE:=false}"   # luci-theme-fluent-lite：轻量版（与 fluent 互斥，二选一）
 : "${ADD_FLUENT_DASH:=false}"   # luci-mod-fluentdashboard：可选状态概览卡片
@@ -285,12 +287,58 @@ if [ "$ADD_AIROHA_NPU" = "true" ]; then
     mv "$PODIR/es/luci-app-airoha-npu.po" "$PODIR/es/airoha-npu.po"
   fi
   echo "   po/zh_Hans: $(ls -1 "$PODIR/zh_Hans/" 2>/dev/null | tr '\n' ' ')"
-  # BusyBox tr 未启用 [:print:] 字符类，替换为八进制 ASCII 范围避免 NPU 固件版本显示为 Unknown
+  # BusyBox tr 未启用字符类（[:print:] / [:upper:] / [:lower:]），替换为兼容写法
   NPU_RPCD="$PKG_DIR/luci-app-airoha-npu/root/usr/libexec/rpcd/luci.airoha_npu"
-  if [ -f "$NPU_RPCD" ] && grep -q "tr -c '\[:print:\]'" "$NPU_RPCD"; then
-    sed -i "s|tr -c '\[:print:\]' '\\\\n'|tr -c '\\\\040-\\\\176' '\\\\n'|g" "$NPU_RPCD"
-    echo "✅ 已修补 luci.airoha_npu: tr -c '[:print:]' -> '\\040-\\176'（兼容 BusyBox tr）"
+  if [ -f "$NPU_RPCD" ]; then
+    if grep -q "tr -c '\[:print:\]'" "$NPU_RPCD"; then
+      sed -i "s|tr -c '\[:print:\]' '\\\\n'|tr -c '\\\\040-\\\\176' '\\\\n'|g" "$NPU_RPCD"
+      echo "✅ 已修补 luci.airoha_npu: tr -c '[:print:]' -> '\\040-\\176'（兼容 BusyBox tr）"
+    fi
+    if grep -q "tr '\[:upper:\]' '\[:lower:\]'" "$NPU_RPCD"; then
+      sed -i "s|tr '\[:upper:\]' '\[:lower:\]'|tr 'A-Z' 'a-z'|g" "$NPU_RPCD"
+      echo "✅ 已修补 luci.airoha_npu: tr '[:upper:]' '[:lower:]' -> tr 'A-Z' 'a-z'（兼容 BusyBox tr）"
+    fi
   fi
+fi
+
+# --- luci-theme-vantage ---
+# 源 anothaDev/luci-theme-vantage：包在子目录 luci-theme-vantage/ 下，纯 LuCI 前端主题
+if [ "$ADD_VANTAGE" = "true" ]; then
+  VANTAGE_TMP="$(mktemp -d)/vantage"
+  if clone https://github.com/anothaDev/luci-theme-vantage "$VANTAGE_TMP" main \
+     && [ -f "$VANTAGE_TMP/luci-theme-vantage/Makefile" ]; then
+    rm -rf "$PKG_DIR/luci-theme-vantage"
+    cp -a "$VANTAGE_TMP/luci-theme-vantage" "$PKG_DIR/luci-theme-vantage"
+    echo "✅ 已拷贝: luci-theme-vantage (版本 $(grep -m1 '^PKG_VERSION' "$PKG_DIR/luci-theme-vantage/Makefile" 2>/dev/null | sed 's/PKG_VERSION:=//'))"
+  else
+    echo "::error::luci-theme-vantage 拉取失败或结构变化"
+    rm -rf "$VANTAGE_TMP"
+    exit 1
+  fi
+  rm -rf "$VANTAGE_TMP"
+fi
+
+# --- luci-app-store (iStore) ---
+# 源 linkease/istore：包含 luci-app-store / luci-lib-taskd / luci-lib-xterm / taskd 四个子包
+if [ "$ADD_ISTORE" = "true" ]; then
+  ISTORE_TMP="$(mktemp -d)/istore"
+  if clone https://github.com/linkease/istore "$ISTORE_TMP" main; then
+    for p in luci-app-store luci-lib-taskd luci-lib-xterm taskd; do
+      if [ ! -f "$ISTORE_TMP/luci/$p/Makefile" ]; then
+        echo "::error::$ISTORE_TMP/luci/$p/Makefile 不存在，iStore 依赖链不完整"
+        rm -rf "$ISTORE_TMP"
+        exit 1
+      fi
+      rm -rf "$PKG_DIR/$p"
+      cp -a "$ISTORE_TMP/luci/$p" "$PKG_DIR/$p"
+      echo "✅ 已拷贝: $p (版本 $(grep -m1 '^PKG_VERSION' "$PKG_DIR/$p/Makefile" 2>/dev/null | sed 's/PKG_VERSION:=//'))"
+    done
+  else
+    echo "::error::linkease/istore 拉取失败"
+    rm -rf "$ISTORE_TMP"
+    exit 1
+  fi
+  rm -rf "$ISTORE_TMP"
 fi
 
 # --- passwall ---
@@ -623,6 +671,8 @@ if [ -n "$(ls -A "$PKG_DIR" 2>/dev/null)" ]; then
 
   # 与 configs/*.config 里 =y 的包一一对应；没进索引的会被 defconfig 静默剔除。
   [ "$ADD_FLUENT"    = "true" ] && REQUIRED="$REQUIRED luci-theme-fluent"
+  [ "$ADD_VANTAGE"   = "true" ] && REQUIRED="$REQUIRED luci-theme-vantage"
+  [ "$ADD_ISTORE"    = "true" ] && REQUIRED="$REQUIRED luci-app-store luci-lib-taskd luci-lib-xterm taskd"
   [ "$ADD_OPENCLASH" = "true" ] && REQUIRED="$REQUIRED luci-app-openclash"
   [ "$ADD_PASSWALL"  = "true" ] && REQUIRED="$REQUIRED luci-app-passwall"
   [ "$ADD_PASSWALL2" = "true" ] && REQUIRED="$REQUIRED luci-app-passwall2"
