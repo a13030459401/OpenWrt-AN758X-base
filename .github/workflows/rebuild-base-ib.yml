@@ -2,8 +2,8 @@ name: Rebuild Unified Base ImageBuilder (AN7581 & AN7583)
 
 on:
   schedule:
-    # 每天北京时间 22:08 (UTC 14:08) 提前 3 小时触发，预留 GitHub 调度延迟，实际多在北京时间 01:08 左右运行
-    - cron: '8 14 * * *'
+    # 每天北京时间 23:08 (UTC 15:08) 触发，预留 GitHub 调度延迟，实际多在北京时间 02:08～04:08 左右运行
+    - cron: '8 15 * * *'
   workflow_dispatch:
     inputs:
       soc:
