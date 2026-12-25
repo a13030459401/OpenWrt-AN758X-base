@@ -32,8 +32,6 @@ OPTIONAL_COMMON_PKGS = [
     "pciutils",
     "kmod-nvme",
     "kmod-regulator-userspace-consumer",
-    "luci-theme-fluent-lite",
-    "luci-mod-fluentdashboard",
     "luci-theme-vantage",
     "luci-i18n-vantage-theme-zh-cn",
     "luci-app-store",
@@ -50,7 +48,6 @@ OPTIONAL_COMMON_PKGS = [
     "p910nd",
     "luci-app-usb-printer",
     "luci-i18n-usb-printer-zh-cn",
-    "luci-app-argon-config",
     "luci-app-passwall",
     "luci-app-passwall2",
     "luci-app-openclash",
@@ -88,7 +85,6 @@ OPTIONAL_COMMON_PKGS = [
 
 # Conflicting or FTTR-platform-locked packages must not be promoted to =y globally.
 FORCE_MODULE_ONLY = {
-    "luci-theme-fluent-lite",
     "kmod-h3c-fmcs",
     "h3c-fmcs-firmware",
     "kmod-fiberhome-fsl",

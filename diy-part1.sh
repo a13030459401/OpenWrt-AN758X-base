@@ -22,24 +22,24 @@ mkdir -p "$PKG_DIR"
 : "${ADD_AIROHA_NPU:=false}"    # luci-app-airoha-npu：Airoha SoC 状态页（NPU/CPU/Frame Engine/PPE）
 : "${ADD_VANTAGE:=true}"        # luci-theme-vantage：Vantage 主题（默认主题）
 : "${ADD_ISTORE:=true}"         # luci-app-store：iStore 应用商店（含 taskd / luci-lib-taskd / luci-lib-xterm）
-: "${ADD_FLUENT:=true}"         # luci-theme-fluent：Fluent 2 风格主题
-: "${ADD_FLUENT_LITE:=false}"   # luci-theme-fluent-lite：轻量版（与 fluent 互斥，二选一）
-: "${ADD_FLUENT_DASH:=false}"   # luci-mod-fluentdashboard：可选状态概览卡片
+: "${ADD_FLUENT:=false}"        # luci-theme-fluent：已精简
+: "${ADD_FLUENT_LITE:=false}"   # luci-theme-fluent-lite：已精简
+: "${ADD_FLUENT_DASH:=false}"   # luci-mod-fluentdashboard：已精简
 : "${ADD_PASSWALL:=true}"       # luci-app-passwall（只用 feeds 的依赖包）
 : "${ADD_PASSWALL2:=true}"      # luci-app-passwall2（默认开启，只用 feeds 的依赖包）
 : "${ADD_OPENCLASH:=true}"      # luci-app-openclash
 : "${ADD_NPC:=true}"            # luci-app-npc + npc（feeds net/nps）
-: "${ADD_MOSDNS:=true}"         # luci-app-mosdns（本体只用 feeds 的 mosdns）
-: "${ADD_LUCKY:=true}"          # luci-app-lucky（DDNS + socat）
+: "${ADD_MOSDNS:=false}"        # luci-app-mosdns：已精简
+: "${ADD_LUCKY:=false}"         # luci-app-lucky：已精简
 : "${ADD_TAILSCALE:=false}"     # luci-app-tailscale（已关闭，按需启用）
-: "${ADD_OPENLIST:=true}"       # luci-app-openlist2（alist/openlist 挂载）
-: "${ADD_SMARTDNS:=true}"       # luci-app-smartdns（本体只用 feeds 的 smartdns）
-: "${ADD_EASYTIER:=true}"       # luci-app-easytier（另需 kmod-tun + easytier 本体，Rust 编译较慢）
-: "${ADD_POWEROFF:=true}"       # luci-app-poweroffdevice（关机）
-: "${ADD_OWQ_WOL:=true}"        # luci-app-owq-wol（网络唤醒，依赖 etherwake）
-: "${ADD_WATCHDOG:=true}"       # luci-app-watchdog（看门狗，包在子目录，需特殊处理）
-: "${ADD_TASKPLAN:=true}"       # luci-app-taskplan（定时任务）
-: "${ADD_OAF:=true}"            # luci-app-oaf（应用过滤，含内核模块，高风险）
+: "${ADD_OPENLIST:=false}"      # luci-app-openlist2：已精简
+: "${ADD_SMARTDNS:=false}"      # luci-app-smartdns：已精简
+: "${ADD_EASYTIER:=false}"      # luci-app-easytier：已精简
+: "${ADD_POWEROFF:=false}"      # luci-app-poweroffdevice：已精简
+: "${ADD_OWQ_WOL:=false}"       # luci-app-owq-wol：已精简
+: "${ADD_WATCHDOG:=false}"      # luci-app-watchdog：已精简
+: "${ADD_TASKPLAN:=false}"      # luci-app-taskplan：已精简
+: "${ADD_OAF:=false}"           # luci-app-oaf：已精简
 : "${ADD_LUCI_APP:=true}"       # qwe-qaq/luci-app 仓库（monorepo）
                         #   ├─ luci-app-natmode     NAT 类型三选一（网络 → NAT 类型）
                         #   ├─ luci-app-pon-status  PON 光模块卡片（概览页「系统」下一格）

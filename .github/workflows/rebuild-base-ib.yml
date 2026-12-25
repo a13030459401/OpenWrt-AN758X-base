@@ -394,8 +394,6 @@ jobs:
           else
             export FTTR_PROFILE="none"
           fi
-          export ADD_FLUENT_LITE="true"
-          export ADD_FLUENT_DASH="true"
           "$GITHUB_WORKSPACE/diy-part1.sh"
 
       - name: Relax Cargo Offline Flags
