@@ -446,7 +446,7 @@ jobs:
                    kmod-regulator-userspace-consumer \
                    luci-app-pon luci-app-airoha-npu luci-app-pon-status luci-app-natmode luci-app-igmpproxy \
                    luci-theme-vantage luci-app-store tar xz-utils printer-support kmod-usb-printer p910nd luci-app-usb-printer \
-                   luci-app-passwall2 luci-app-openclash npc luci-app-npc; do
+                   luci-app-passwall luci-app-passwall2 luci-app-openclash npc luci-app-npc; do
             if ! grep -qE "^CONFIG_PACKAGE_${p}=(y|m)$" .config; then
               echo "::error::关键 PON/定制插件在 defconfig 后未启用: $p"
               echo "=== .config tar/store/printer ==="
@@ -464,6 +464,9 @@ jobs:
               exit 1
             fi
           done
+
+          echo "=== passwall/passwall2 resolved options ==="
+          grep -E '^#? ?CONFIG_PACKAGE_(luci-app-passwall2?_(INCLUDE_|Iptables_|Nftables_|Basic_Core_)|(haproxy|smartdns|hysteria|naiveproxy|shadowsocks-rust|shadowsocksr-libev|shadow-tls|simple-obfs|v2ray-plugin|xray-plugin))' .config || true
 
           if [ -d package/custom/open-app-filter ] && [ -e package/feeds/packages/open-app-filter ]; then
             echo "::error::feeds/packages/open-app-filter 未清理，会产生冲突的 kmod-oaf (+kmod-ipt-conntrack)"
