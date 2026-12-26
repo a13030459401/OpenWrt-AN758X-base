@@ -399,6 +399,20 @@ jobs:
             export FTTR_PROFILE="none"
           fi
           "$GITHUB_WORKSPACE/diy-part1.sh"
+          if [ -f package/custom/openwrt-fttr/src/src/platform/h3c_hm2004_du/runtime.rs ]; then
+            python3 -c '
+          from pathlib import Path
+          p = Path("package/custom/openwrt-fttr/src/src/platform/h3c_hm2004_du/runtime.rs")
+          s = p.read_text(encoding="utf-8")
+          old = "        let pon_engine_ploam = pon_engine.clone();\n        let _ = thread::Builder::new()"
+          new = "        let pon_engine_ploam = pon_engine.clone();\n        let stopping = stopping.clone();\n        let _ = thread::Builder::new()"
+          if old in s:
+              p.write_text(s.replace(old, new, 1), encoding="utf-8")
+              print("Patched openwrt-fttr runtime.rs: added missing let stopping = stopping.clone();")
+          else:
+              print("openwrt-fttr runtime.rs already fixed or changed upstream; skipping")
+          '
+          fi
 
       - name: Relax Cargo Offline Flags
         continue-on-error: true
