@@ -296,6 +296,24 @@ if [ "$ADD_AIROHA_NPU" = "true" ]; then
       echo "✅ 已修补 luci.airoha_npu: tr '[:upper:]' '[:lower:]' -> tr 'A-Z' 'a-z'（兼容 BusyBox tr）"
     fi
   fi
+  # CDM4 / WDMA (P7) 读的 0x1fb5013c 在含 Wi-Fi/NPU 机型上随 RX 包递增，并非真实丢包
+  NPU_JS="$PKG_DIR/luci-app-airoha-npu/htdocs/luci-static/resources/view/airoha_npu/status.js"
+  if [ -f "$NPU_JS" ]; then
+    python3 - "$NPU_JS" <<'PY'
+import re, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+s = p.read_text(encoding="utf-8")
+pat = re.compile(r"p7\.drops\s*>\s*0\s*\?\s*E\('span',\s*\{\s*'class'\s*:\s*'airoha-npu-error'\s*\},\s*_\('Drop %s'\)\.format\(fmtK\(p7\.drops\)\)\)\s*:\s*null")
+rep = "p7.drops > 0 ? E('span', { 'class': 'airoha-npu-muted', 'title': 'FE 0x1fb5013c counter (not true drops on Wi-Fi/NPU boards)' }, '计数 ' + fmtK(p7.drops)) : null"
+ns, n = pat.subn(rep, s, count=1)
+if n:
+    p.write_text(ns, encoding="utf-8")
+    print("✅ 已修补 luci-app-airoha-npu status.js: CDM4/WDMA (P7) 红色「丢弃」-> 中性「计数」")
+else:
+    print("ℹ status.js 未匹配到原 CDM4 P7 Drop 片段（可能上游已改），跳过")
+PY
+  fi
 fi
 
 # --- luci-theme-vantage ---
