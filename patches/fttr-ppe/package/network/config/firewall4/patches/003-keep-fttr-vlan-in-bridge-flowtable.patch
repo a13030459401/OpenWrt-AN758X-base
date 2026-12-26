@@ -1,0 +1,29 @@
+From: FTTR maintainers
+Subject: [PATCH] fw4: keep FTTR VLAN bridge ports in bridge flowtable
+
+Keep fttr1..fttr128 VLAN subinterfaces over fttr0 as direct devices in
+table bridge fw4 flowtable fb instead of unwrapping them to fttr0. This
+triggers the Airoha PPE indirect TC flowtable callback (patch 936) and
+matches openwrt-fttr hooks_ready() port checks. Leave inet fw4 ft using
+fttr0 unchanged.
+
+--- a/root/usr/share/ucode/fw4.uc
++++ b/root/usr/share/ucode/fw4.uc
+@@ -676,9 +676,14 @@
+ 
+ 		if (dir) {
+ 			while ((entry = dir.read()) != null)
+-				if (fs.access(`/sys/class/net/${entry}/brport`))
+-					push(bridge_devs,
+-						...resolve_lower_devices(devstatus, entry));
++				if (fs.access(`/sys/class/net/${entry}/brport`)) {
++					if (match(entry, /^fttr([1-9]|[1-9][0-9]|1[0-1][0-9]|12[0-8])$/) &&
++					    fs.access(`/sys/class/net/${entry}/lower_fttr0`))
++						push(bridge_devs, entry);
++					else
++						push(bridge_devs,
++							...resolve_lower_devices(devstatus, entry));
++				}
+ 
+ 			dir.close();
+ 		}

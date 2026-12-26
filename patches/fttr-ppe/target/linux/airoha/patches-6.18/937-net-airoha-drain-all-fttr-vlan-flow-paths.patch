@@ -22,7 +22,7 @@ ports. Preserve coverage of the native HM2004-DU FMCS port names.
 +{
 +	return dev && lower && is_vlan_dev(dev) &&
 +	       vlan_dev_real_dev(dev) == lower &&
-+	       vlan_dev_vlan_proto(dev) == htons(ETH_P_8021AD);
++	       (vlan_dev_vlan_proto(dev) == htons(ETH_P_8021AD) || vlan_dev_vlan_proto(dev) == htons(ETH_P_8021Q));
 +}
 +
 +static bool airoha_fttr_port(struct net_device *dev, struct net_device *lower)
@@ -139,7 +139,7 @@ ports. Preserve coverage of the native HM2004-DU FMCS port names.
 -{
 -	return dev && lower && is_vlan_dev(dev) &&
 -	       vlan_dev_real_dev(dev) == lower &&
--	       vlan_dev_vlan_proto(dev) == htons(ETH_P_8021AD);
+-	       (vlan_dev_vlan_proto(dev) == htons(ETH_P_8021AD) || vlan_dev_vlan_proto(dev) == htons(ETH_P_8021Q));
 -}
 -
  static bool airoha_fttr_direction_allowed(struct airoha_eth *eth,

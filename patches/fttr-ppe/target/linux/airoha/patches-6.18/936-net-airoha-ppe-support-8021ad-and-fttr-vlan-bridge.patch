@@ -35,7 +35,7 @@ AN4475-G2 uses standard Linux 802.1ad (0x88a8) VLAN subinterfaces
 +{
 +	return dev && lower && is_vlan_dev(dev) &&
 +	       vlan_dev_real_dev(dev) == lower &&
-+	       vlan_dev_vlan_proto(dev) == htons(ETH_P_8021AD);
++	       (vlan_dev_vlan_proto(dev) == htons(ETH_P_8021AD) || vlan_dev_vlan_proto(dev) == htons(ETH_P_8021Q));
 +}
 +
  static bool airoha_fttr_direction_allowed(struct airoha_eth *eth,
@@ -121,7 +121,7 @@ AN4475-G2 uses standard Linux 802.1ad (0x88a8) VLAN subinterfaces
  	}
  
 +	if (odev && is_vlan_dev(odev) &&
-+	    vlan_dev_vlan_proto(odev) == htons(ETH_P_8021AD)) {
++	    (vlan_dev_vlan_proto(odev) == htons(ETH_P_8021AD) || vlan_dev_vlan_proto(odev) == htons(ETH_P_8021Q))) {
 +		struct net_device *lower = vlan_dev_real_dev(odev);
 +
 +		if (lower && !strcmp(lower->name, "fttr0") &&
@@ -158,7 +158,7 @@ AN4475-G2 uses standard Linux 802.1ad (0x88a8) VLAN subinterfaces
 +				data.vlan.hdr[1] = data.vlan.hdr[0];
 +			}
 +			data.vlan.hdr[0].id = vlan_dev_vlan_id(odev);
-+			data.vlan.hdr[0].proto = htons(ETH_P_8021AD);
++			data.vlan.hdr[0].proto = vlan_dev_vlan_proto(odev);
 +			data.vlan.num++;
 +			odev = lower;
 +		}
@@ -202,7 +202,7 @@ AN4475-G2 uses standard Linux 802.1ad (0x88a8) VLAN subinterfaces
 +	    bo->binder_type != FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS)
 +		return -EOPNOTSUPP;
 +	if (!is_vlan_dev(dev) ||
-+	    vlan_dev_vlan_proto(dev) != htons(ETH_P_8021AD))
++	    (vlan_dev_vlan_proto(dev) != htons(ETH_P_8021AD) && vlan_dev_vlan_proto(dev) != htons(ETH_P_8021Q)))
 +		return -EOPNOTSUPP;
 +	lower = vlan_dev_real_dev(dev);
 +	if (!lower || strcmp(lower->name, "fttr0") ||
