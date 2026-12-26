@@ -258,6 +258,18 @@ jobs:
           echo "WEEK=$(date +%Y%W)" >> "$GITHUB_ENV"
           echo "commit=$(git rev-parse --short HEAD)"
 
+      - name: Inject FTTR NPU/PPE Kernel & Firewall4 Patches
+        run: |
+          set -euo pipefail
+          SRC="$GITHUB_WORKSPACE/patches/fttr-ppe"
+          cp -av "$SRC/." /workdir/openwrt/
+          echo "=== Verifying injected FTTR PPE patches ==="
+          ls -la \
+            /workdir/openwrt/package/network/config/firewall4/patches/002-include-fttr-transport-in-routed-flowtable.patch \
+            /workdir/openwrt/target/linux/generic/pending-6.18/676-*.patch \
+            /workdir/openwrt/target/linux/generic/pending-6.18/677-*.patch \
+            /workdir/openwrt/target/linux/airoha/patches-6.18/93[1-8]-*.patch
+
       - name: Compute Toolchain Key
         id: tc_key
         run: |
@@ -638,6 +650,9 @@ jobs:
           if ! make target/linux/compile -j"$(nproc)" 2>&1 | tee -a "$LOGDIR/build.log"; then
             handle_compile_fail "target/linux/compile"
           fi
+          echo "=== Verify Airoha patch 933/938 applied in kernel tree ===" | tee -a "$LOGDIR/build.log"
+          grep -rn 'fttr_offload_directions' build_dir/target-*/linux-airoha_${SOC}/linux-*/drivers/net/ethernet/airoha/airoha_ppe.c | head -n 5 | tee -a "$LOGDIR/build.log"
+          grep -rn 'flow_stats_enabled' build_dir/target-*/linux-airoha_${SOC}/linux-*/drivers/net/ethernet/airoha/airoha_ppe_debugfs.c | head -n 3 | tee -a "$LOGDIR/build.log"
 
           if [ -e package/feeds/packages/golang1.27 ]; then
             echo "=== Phase 2/3: Compiling golang1.27/host ===" | tee -a "$LOGDIR/build.log"
